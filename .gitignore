@@ -1,0 +1,27 @@
+# Power BI binary files — large, not human-readable, not useful in source control
+*.pbix
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Old "new approach" folder with spaces — replaced by clean new-approach/
+new approach/
+
+# Duplicate CSV (kept at repo root only)
+# NVDA.csv in subfolders is excluded
+
+# Scratch / temp files
+schema.json
+batch.json
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+*.code-workspace
