@@ -37,7 +37,7 @@ An unresolved journal blocks new deployments to that workspace when they share t
 fabric-report reconcile --run .fabric-report/runs/RUN_DIRECTORY --expected-workspace YOUR_WORKSPACE_ID
 ```
 
-Reconciliation issues no new report write. It resumes operation reads when an operation ID exists, then compares the remote report to the journal candidate. For a create response lost before an operation/report ID was captured, inspect the workspace manually and supply the **verified newly created report ID**:
+Reconciliation takes the same local workspace lock as deployment and restore, and issues no new report write. It resumes operation reads when an operation ID exists, then compares the remote report to the journal candidate. For a create response lost before an operation/report ID was captured, inspect the workspace manually and supply the **verified newly created report ID**:
 
 ```bash
 fabric-report reconcile --run .fabric-report/runs/RUN_DIRECTORY --expected-workspace YOUR_WORKSPACE_ID --report-id VERIFIED_CREATED_REPORT_ID
@@ -59,6 +59,8 @@ fabric-report inspect --target .fabric-report/target.json
 fabric-report schemas fetch --backup .fabric-report/runs/UPDATE_RUN/backup.json --out .schema-cache-restore
 fabric-report restore --backup .fabric-report/runs/UPDATE_RUN/backup.json --target .fabric-report/target.json --schema-cache .schema-cache-restore --confirm REVIEWED_BACKUP_SHA256 --expected-workspace YOUR_WORKSPACE_ID --expected-current-hash REVIEWED_CURRENT_ARTIFACT_SHA256
 ```
+
+Before restoring, the tool checks local unresolved-write journals in the same tenant/workspace. A recorded operation is polled to a terminal state. An uncertain write without an operation handle blocks restoration: establish the outcome through service-side evidence and reconciliation rather than deleting the journal. This protects against an older operation completing after the restore.
 
 Restoration takes a new backup of the current definition before changing it and verifies the resulting definition. It refuses an unexpected current hash. Recovery can still fail because of tenant permissions, unsupported/encrypted-label definitions, model removal, concurrent writers, or network/service behavior. Do not describe this as whole-environment transactional rollback.
 

@@ -1,11 +1,11 @@
 # Compatibility and support boundary
 
-API assumptions reviewed on **2026-09-10**. This is an intentionally narrow 0.1.0rc1 candidate.
+API assumptions reviewed on **2026-09-10**. This is an intentionally narrow 0.1.0rc2 candidate.
 
 | Area | Candidate support | Evidence required / exclusions |
 |---|---|---|
-| Python | 3.11, 3.12, 3.13 target matrix | Local runtime is recorded in VERIFICATION.md; other runners need their actual CI result |
-| OS | Portable standard-library implementation; Linux/Windows CI configured | Real Azure CLI invocation and filesystem permissions require platform checks |
+| Python | 3.11, 3.12, 3.13 target matrix | Local runtime and prior multi-platform evidence are recorded in VERIFICATION.md |
+| OS | Portable standard-library implementation; no hosted workflow required | Real Azure CLI invocation and filesystem permissions require platform checks |
 | Report format | Enhanced PBIR, `definition/` tree plus `definition.pbir` | Root `report.json` PBIR-Legacy rejected; schema version support is validated against an acquired cache |
 | Visuals | Explicitly bound built-in line/clustered-column/bar/area/card/table visuals | Custom visuals, hierarchy/variation bindings, visual calculations, and unsupported files are refused |
 | Model | Existing model in the same workspace; TMSL model-definition access; explicit typed columns/measures | No push-model creation, data ingestion, model deployment, DAX evaluation, or implicit rebinding |
@@ -19,7 +19,7 @@ API assumptions reviewed on **2026-09-10**. This is an intentionally narrow 0.1.
 
 The installable core declares no third-party runtime dependencies. Build tooling is `setuptools==82.0.1`. Optional schema validation pins direct dependencies (`jsonschema==4.26.0`, `referencing==0.37.0`); developer extras pin the test tool versions used for the candidate.
 
-These pins **do not constitute a complete, hash-locked transitive development environment**. CI installs dependencies, records the resolved versions, and audits that environment; those checks must actually pass for the candidate SHA. Upgrading a schema/tool snapshot is a reviewed dependency change. No external schema is silently retrieved during validation.
+These pins **do not constitute a complete, hash-locked transitive development environment**. The local runner records installed tool versions. Run its optional vulnerability audit in a fresh virtual environment; no hosted workflow or automatic dependency update is included. Upgrading a schema/tool snapshot is a reviewed dependency change. No external schema is silently retrieved during validation.
 
 ## PBIR status and Desktop
 

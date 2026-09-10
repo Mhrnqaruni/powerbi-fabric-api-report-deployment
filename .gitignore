@@ -24,6 +24,7 @@ htmlcov/
 *.local.json
 *.local.toml
 .azure/
+.aws/
 *.pem
 *.key
 *.pfx
@@ -34,8 +35,10 @@ htmlcov/
 *.pbix
 *.pbit
 
-# Editor / operating system
+# Isolated package checks and operating-system files
+.package-smoke/
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+

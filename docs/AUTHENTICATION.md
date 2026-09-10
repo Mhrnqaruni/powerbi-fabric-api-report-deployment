@@ -25,13 +25,13 @@ Workspace access, tenant settings, licensed/capacity capabilities, and access to
 
 Both report-definition and model-definition retrieval are **non-mutating POST requests**, not GET-only operations. Definition APIs can be blocked for encrypted sensitivity labels; ordinary labels are not included in returned definitions. The workflow must fail rather than silently skip a required backup.
 
-## Identity modes and CI
+## Identity modes and automation boundary
 
 Microsoft documents user, service-principal, and managed-identity support on the relevant report/model APIs, subject to item dependencies and tenant settings. This candidate's tested authentication behavior is a mocked Azure CLI command contract. A real interactive login is still a release gate.
 
-A future secretless workflow can authenticate Azure CLI with `azure/login` and workload identity federation before using the same command interface. This requires configuring a narrowly scoped Entra application/federated credential, explicit tenant/workspace/environment restrictions, and protected approvals. **No Azure identity or live deployment workflow is provisioned here, and secretless CI deployment is not claimed as verified.**
+A separately designed automation environment could preauthenticate Azure CLI using workload identity federation before using the same command interface. This requires configuring a narrowly scoped Entra application/federated credential, explicit tenant/workspace/environment restrictions, and protected approvals. **No Azure identity or live deployment workflow is provisioned here, and secretless CI deployment is not claimed as verified.**
 
-Unit-test CI has read-only repository permissions and receives no cloud credentials. Never use `pull_request_target` to execute untrusted contribution code with tenant credentials.
+No GitHub Actions or cloud-authenticated automation is shipped. Run tests locally without tenant credentials, and never execute untrusted contribution code in an authenticated deployment environment.
 
 ## Official references
 

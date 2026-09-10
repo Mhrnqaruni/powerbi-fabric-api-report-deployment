@@ -1,14 +1,20 @@
 ---
 name: Feature request
-about: Propose a narrowly scoped improvement
+about: Propose a focused improvement
+title: ""
+labels: enhancement
+assignees: ""
 ---
 
-## Problem and use case
+## Problem
 
-## Proposed behavior and alternatives
+What supported workflow is difficult today?
 
-## Supported API reference
+## Proposed behavior
 
-## Safety / recovery / compatibility implications
+Describe the narrow change and alternatives considered.
 
-## How success would be tested
+## Safety and verification
+
+Explain new permissions, cloud effects, and tests the proposal would need.
+

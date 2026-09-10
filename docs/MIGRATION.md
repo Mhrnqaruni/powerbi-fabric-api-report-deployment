@@ -24,7 +24,7 @@ A new README and `.gitignore` replace their original versions. The old directori
 
 ## Preferred path: review branch and pull request
 
-Review `integration/public-readiness-20260910` against `master`. Keep the default branch unchanged until code review, exact-SHA CI, data/license review, and live gates are resolved. No history rewrite, force push, merge, visibility change, or release is part of this candidate.
+Review `integration/public-readiness-20260910` against `master`. Keep the default branch unchanged until code review, recorded local checks, data/license review, and live gates are resolved. No history rewrite, force push, merge, visibility change, or release is part of this candidate.
 
 ## ZIP fallback
 
@@ -64,8 +64,8 @@ If actual credentials are discovered, revoke them independently of any Git clean
 
 ## GitHub settings requiring owner action
 
-Protect the default branch, require reviewed PRs and passing checks, enable available secret scanning/push protection and private vulnerability reporting, and review Actions permissions. Update the repository description to match the new scope; suggested text:
+Protect the default branch, require reviewed PRs and passing checks, enable available secret scanning/push protection and private vulnerability reporting, and review repository access. Update the repository description to match the new scope; suggested text:
 
 > Plan-first Python CLI for enhanced PBIR report deployment through Microsoft Fabric APIs, with explicit targets, reproducible artifacts, and tested definition recovery. Release candidate; live validation documented separately.
 
-These settings cannot be established by adding files alone. A workflow file also does not prove that its checks passed.
+These settings cannot be established by adding files alone. A local-check script also does not prove that its checks passed.

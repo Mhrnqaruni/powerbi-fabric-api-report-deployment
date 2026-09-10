@@ -1,5 +1,7 @@
-# Retired PBIX experiment
+# Historical PBIX experiment
 
-The binary-editing and push-data scripts are not part of the supported candidate. They remain in the original Git history pending the owner's separate history/data-rights decision. Do not retrieve them as the recommended deployment path.
+The binary-modification experiment is no longer distributed or supported. It remains
+in Git history for historical context only. Use the [enhanced PBIR CLI](../README.md)
+and read the [migration notes](../docs/MIGRATION.md); do not run historical scripts
+against a live workspace.
 
-Use the root README and [migration guide](../docs/MIGRATION.md).

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0rc2 — 2026-09-10
+
+### Changed
+
+- Removed GitHub Actions and Dependabot configuration; checks are explicit local commands.
+- Added `scripts/verify_local.py` for repository policy, deterministic examples, tests,
+  coverage, packaging, and opt-in quality/dependency checks with saved local evidence.
+- Updated the pytest development pin to 9.0.3 to address CVE-2025-71176.
+- Expanded private-file and credential-pattern checks, including an explicit tracked-file mode.
+- Refreshed README, contributor guidance, compatibility notes, and verification evidence.
+
+### Fixed
+
+- Incomplete HTTP responses are classified as transport failures without exposing response content.
+- Write-side HTTP 408 is treated conservatively as an unknown outcome, without automatic retry.
+- Invalid or non-finite HTTP budgets are rejected before a request.
+- Restore checks previously unresolved writes before sending a replacement definition.
+- Reconciliation now uses the same workspace lock as deploy/restore.
+- Added regression tests for these boundaries. Cloud/Desktop validation remains separate.
+
 ## 0.1.0rc1 — 2026-09-10
 
 A review candidate replacing the original one-off scripts. Not a published package or verified cloud release.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fabric-report-deployer"
-version = "0.1.0rc1"
+version = "0.1.0rc2"
 description = "Plan, validate and deploy enhanced PBIR reports with explicit targets and recoverable updates."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,7 +25,7 @@ dependencies = []
 
 [project.optional-dependencies]
 schema = ["jsonschema==4.26.0", "referencing==0.37.0"]
-dev = ["pytest==9.0.2", "pytest-cov==7.0.0", "jsonschema==4.26.0", "referencing==0.37.0"]
+dev = ["pytest==9.0.3", "pytest-cov==7.0.0", "jsonschema==4.26.0", "referencing==0.37.0"]
 quality = ["ruff==0.16.6", "mypy==1.19.1", "pip-audit==2.10.1"]
 
 [project.scripts]

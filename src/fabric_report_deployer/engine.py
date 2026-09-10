@@ -12,7 +12,7 @@ from .artifacts import Artifact
 from .config import Target
 from .contract import ModelContract
 from .errors import ConflictError, DeploymentError, OutcomeUnknown, ValidationError, VerificationError
-from .http import FabricClient, Response
+from .http import FabricClient, OperationFailed, Response
 from .util import json_digest, private_dir, read_json, target_lock, uuid_value, write_json
 
 PLAN_LIFETIME = 1800
@@ -228,6 +228,30 @@ def load_backup(path: Path) -> tuple[dict[str, Any], Artifact, Target, ModelCont
     return value, artifact, target, ModelContract(value["contract"])
 
 
+def _settle_pending_writes(client: FabricClient, state: Path, target: Target) -> None:
+    """Never restore while a previously accepted write might still complete later."""
+    for path in sorted((state / "runs").glob("*/journal.json")):
+        journal = read_json(path)
+        recorded = journal.get("target", {})
+        if (recorded.get("tenant_id") != target.tenant_id
+                or recorded.get("workspace_id") != target.workspace_id
+                or journal.get("status") not in {"mutating", "unknown"}):
+            continue
+        operation = journal.get("operation_id")
+        if not operation:
+            raise OutcomeUnknown(
+                "An earlier write has no operation handle. Establish its outcome and "
+                "reconcile the journal before restoring; no restore was sent.")
+        response = Response(202, {"x-ms-operation-id": uuid_value(operation, "operation_id"),
+                                  "Retry-After": "0"})
+        try:
+            client.finish(response, result_required=False)
+            journal["status"] = "verification_failed"
+        except OperationFailed:
+            journal["status"] = "failed"
+        write_json(path, journal, replace=True)
+
+
 def restore(client: FabricClient, backup_path: Path, target: Target, *, confirmation: str,
             expected_workspace: str, expected_current_hash: str, state: Path,
             validate_schema: Callable[[Artifact], str]) -> dict[str, Any]:
@@ -239,6 +263,7 @@ def restore(client: FabricClient, backup_path: Path, target: Target, *, confirma
         raise ValidationError("Restore confirmation or exact target does not match the backup.")
     validate_schema(candidate)
     with target_lock(state / "locks", target.tenant_id + "/" + target.workspace_id):
+        _settle_pending_writes(client, state, target)
         previous, actual = inspect_target(client, target, contract, candidate)
         if not previous or previous.fingerprint != expected_current_hash:
             raise ConflictError("Restore target drifted. Review its current definition hash before proceeding.")
@@ -268,6 +293,17 @@ def verify(client: FabricClient, artifact: Artifact, target: Target) -> dict[str
 
 def reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
               report_id: str | None = None) -> dict[str, Any]:
+    journal = read_json(run / "journal.json")
+    target = Target.from_dict(journal["target"])
+    if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
+        raise ValidationError("Reconciliation workspace mismatch.")
+    # Use the same workspace lock as deploy/restore before changing a journal.
+    with target_lock(run.parent.parent / "locks", target.tenant_id + "/" + target.workspace_id):
+        return _reconcile(client, run, expected_workspace=expected_workspace, report_id=report_id)
+
+
+def _reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
+               report_id: str | None = None) -> dict[str, Any]:
     journal = read_json(run / "journal.json")
     target = Target.from_dict(journal["target"])
     if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):

@@ -12,7 +12,7 @@ The core runtime uses only Python's standard library. Optional schema validation
 
 Microsoft's schemas are not copied into the distributed source archive. The `schemas fetch` command obtains them into a private local cache from Microsoft's schema namespace. They retain their upstream licensing and terms; the project MIT License does not purport to relicense them. Review the upstream [Microsoft JSON schemas repository](https://github.com/microsoft/json-schemas).
 
-GitHub Actions are referenced by reviewed full commit SHA; their code and terms remain upstream. The dependency manifest is not a reproducible, hash-pinned lock for all transitive developer tooling. See `docs/COMPATIBILITY.md` for this limitation.
+No GitHub Actions workflow or Action dependency is distributed. The dependency manifest is not a reproducible, hash-pinned lock for all transitive developer tooling. See `docs/COMPATIBILITY.md` for this limitation.
 
 ## Historical data
 

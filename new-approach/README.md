@@ -1,5 +1,7 @@
-# Replaced by the packaged CLI
+# Previous API experiment
 
-The earlier PBIR-Legacy scripts have been replaced by the enhanced-PBIR package under `src/fabric_report_deployer`. No wrapper silently executes the previous data-deletion behavior.
+The supported implementation now lives in [`src/fabric_report_deployer`](../src/fabric_report_deployer).
+Use the [root quick start](../README.md). The old PBIR-Legacy generation and destructive
+push-data scripts have been removed from the current tree, not from historical commits.
+See [migration notes](../docs/MIGRATION.md).
 
-Use the root README and [migration guide](../docs/MIGRATION.md).

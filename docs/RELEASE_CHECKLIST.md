@@ -6,10 +6,10 @@ Use this as an evidence checklist, not a promise that every item is already comp
 
 - [ ] Review the exact candidate SHA and its complete replacement diff.
 - [ ] Pass offline tests, generator check, repository policy, and wheel installation smoke test.
-- [ ] Pass Linux/Windows Python CI for the advertised support matrix.
+- [ ] Record local test results and the OS/Python versions actually exercised; do not imply untested platform coverage.
 - [ ] Pass full official-schema validation; retain the schema manifest and its SHA.
 - [ ] Review the resolved dependency inventory and vulnerability audit; no ignored high/critical finding.
-- [ ] Review source, packaging contents, workflows, data rights, and licenses.
+- [ ] Review source, packaging contents, local verification scripts, data rights, and licenses.
 - [ ] Run a dedicated history-aware secret scan and resolve findings; lightweight checks are not certification.
 
 ## Authorized live evidence
@@ -26,7 +26,7 @@ Use this as an evidence checklist, not a promise that every item is already comp
 
 - [ ] Resolve historical CSV provenance and decide whether old history can remain public.
 - [ ] Accept code/asset license and author metadata.
-- [ ] Protect default branch and require the correct checks; enable available reporting/push protection.
+- [ ] Protect the default branch and require review; enable available reporting/push protection.
 - [ ] Review/merge the PR separately; do not force-update the original history accidentally.
 - [ ] Publish a tag/release only for the reviewed SHA, with checksums and honest compatibility notes.
 - [ ] Change evidence labels only for checks actually executed.

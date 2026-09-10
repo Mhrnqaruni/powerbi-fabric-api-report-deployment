@@ -63,12 +63,16 @@ Validation itself performs no downloads. Schemas and recursive references are re
 
 ```bash
 python -m pip install -e ".[dev]"
-python scripts/generate_example.py --check
-python -m pytest --cov=fabric_report_deployer --cov-report=term-missing
-python scripts/check_repository.py
+python scripts/verify_local.py
+
+# Optional: lint, type checking, and an online dependency audit in this virtual environment.
+python -m pip install -e ".[quality]"
+python scripts/verify_local.py --quality --audit
 ```
 
-Unit tests block network connections and do not require credentials. They are not live integration evidence. CI also checks the generated example, distribution contents, dependency vulnerabilities, and upstream schemas; the actual workflow run determines status, not the presence of its YAML file.
+The default local command checks repository hygiene, regenerates the example in check mode, runs the offline tests with a coverage floor, builds the package, and inspects the wheel. It writes the actual results to a private `.fabric-report/checks/` directory. Tests use simulated APIs and no cloud credentials. They are not live integration evidence.
+
+**GitHub Actions are not required or included.** Checks are run locally before pushing. `--audit` explicitly enables network access to vulnerability services; a failed or unavailable audit is not silently reported as passed. See [the verification record](docs/VERIFICATION.md) for the exact checks performed.
 
 ## Deploy to a disposable workspace
 
@@ -105,7 +109,7 @@ flowchart LR
     E -. recovery .-> I[Explicit restore]
 ```
 
-These are **client-side safeguards**, not a distributed transaction. The lock serializes local operations sharing the same private state directory. Another machine, the browser, or a different deployment tool can still race a deployment. Definitions are compared after canonical JSON normalization and semantic-model identity normalization; unexplained service changes fail verification instead of being hidden.
+These are **client-side safeguards**, not a distributed transaction. The lock serializes deployment, restore, and reconciliation operations sharing the same private state directory. Restore refuses to write over an unresolved operation without first establishing its completion. Another machine, the browser, or a different deployment tool can still race a deployment. Definitions are compared after canonical JSON normalization and semantic-model identity normalization; unexplained service changes fail verification instead of being hidden.
 
 A verified definition means the selected API artifact and binding match. It does **not** mean DAX executes correctly, all rows refreshed, every visual renders, accessibility was reviewed, or labels/permissions were backed up.
 
@@ -129,9 +133,9 @@ No rendering screenshot is fabricated or presented as proof. Add sanitized scree
 src/fabric_report_deployer/   CLI, artifacts, contracts, auth, API client, orchestration
 examples/                    Synthetic PBIP/PBIR/model, CSV, contract, config template
 scripts/                     Reproducibility, repository checks, and opt-in smoke test
-tests/                      Offline unit and API-contract/failure tests
+tests/                       Offline unit and API-contract/failure tests
 docs/                        Architecture, operations, security, research, evidence
-.github/                     CI and contribution templates
+.github/                     Issue and pull-request templates; no Actions workflows
 ```
 
 ## Documentation

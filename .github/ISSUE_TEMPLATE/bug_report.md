@@ -1,20 +1,25 @@
 ---
 name: Bug report
-about: Report a reproducible defect using synthetic inputs
+about: Report a reproducible problem without private environment data
+title: ""
+labels: bug
+assignees: ""
 ---
 
-## Summary
+## What happened?
 
-## Version / commit and environment
-
-Python, operating system, Azure CLI version if relevant. Do not include tenant IDs or tokens.
+Describe expected and actual behavior.
 
 ## Reproduction
 
-Use the synthetic example or a minimal sanitized artifact. State the command with private identifiers replaced.
+Provide a minimal synthetic example and the command with resource IDs removed.
 
-## Expected and observed behavior
+## Environment
 
-## Safe evidence
+Include package version/commit, operating system, Python, and Azure CLI version where relevant.
 
-Exit code and redacted error category. Do not attach raw responses, report/model definitions from a real tenant, plans, or private run journals. Use private vulnerability reporting for security defects.
+## Safe diagnostics
+
+Include only the error category and exit code. Do not upload tokens, private target files,
+raw API responses, backups, or deployment journals. Report suspected vulnerabilities privately.
+

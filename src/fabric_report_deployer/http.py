@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any, Callable, Protocol
 from uuid import uuid4
 
@@ -79,7 +81,7 @@ class UrllibTransport:
                         raise TransportFailure("Response limit exceeded.")
                     chunks.append(chunk)
                 return Response(response.code, dict(response.headers), b"".join(chunks))
-        except (urllib.error.URLError, OSError, TimeoutError):
+        except (urllib.error.URLError, OSError, TimeoutError, HTTPException):
             raise TransportFailure("HTTP transport failed.") from None
 
 
@@ -124,6 +126,12 @@ class FabricClient:
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic,
                  on_operation: Callable[[str], None] | None = None) -> None:
+        budgets = (timeout, lro_timeout, max_wait)
+        if any(isinstance(value, bool) or not isinstance(value, (int, float))
+               or not math.isfinite(value) or value <= 0 for value in budgets):
+            raise ValidationError("HTTP timeout budgets must be positive finite numbers.")
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
+            raise ValidationError("Read attempts must be an integer between 1 and 10.")
         self.auth = auth
         self.transport = transport or UrllibTransport()
         self.write_enabled = write_enabled
@@ -184,8 +192,8 @@ class FabricClient:
             if not mutating and response.status in {429, 500, 502, 503, 504} and attempt + 1 < attempts:
                 self._wait(retry_delay(response, float(2 ** attempt)))
                 continue
-            if mutating and response.status >= 500:
-                raise OutcomeUnknown("Server error after a write: its outcome is unknown. Reconcile before retrying.")
+            if mutating and (response.status == 408 or response.status >= 500):
+                raise OutcomeUnknown("Timeout/server error after a write: its outcome is unknown. Reconcile before retrying.")
             request_id = response.header("request-id") or response.header("x-ms-request-id") or "unavailable"
             if not re.fullmatch(r"[0-9a-fA-F-]{36}", request_id):
                 request_id = "unavailable"

@@ -28,19 +28,19 @@ Reviewed 2026-09-10. These references describe platform contracts; they do not a
 3. **Add safety boundaries:** explicit targets, production refusal, plan checksums/expiry, guarded creation, preflight drift, private backup/journal, known versus unknown outcomes.
 4. **Build a reproducible example:** 120 synthetic rows, self-contained model, enhanced PBIR with stable page/visual identities, exact generated-file checks.
 5. **Verify locally:** network-blocked unit/contract/failure tests, coverage, repository policy, wheel build/install, and offline fresh-install commands.
-6. **Configure independent checks:** Linux/Windows Python matrix, package inspection, full upstream-schema job, and dependency audit without cloud credentials.
+6. **Provide local checks:** one explicit local runner for tests, coverage, source/package policy, optional lint/type checking, and an opt-in online dependency audit. No Actions workflow is shipped.
 7. **Prepare owner-run gates:** Desktop/load/publish, disposable-workspace lifecycle, visual checks, sanitized evidence, history/license/account-settings decisions, and release approval.
 
 ## Requirement map
 
 | Original need | Candidate implementation | Remaining proof |
 |---|---|---|
-| PBIR accuracy | `artifacts`, public-schema cache, enhanced example | Official schema job + Desktop/service walkthrough |
+| PBIR accuracy | `artifacts`, public-schema cache, enhanced example | Retained official-schema evidence + Desktop/service walkthrough |
 | Data rights | Original synthetic generator/data/model; no NVDA CSV in new tree | Owner decision on historical data/license |
 | Supported auth | Azure CLI command adapter; tenant/expiry checks | Authorized live login and permissions |
 | Mutation safety | `engine` plan/deploy/restore/reconcile; `http` no blind write retry | Real disposable lifecycle and operator review |
-| Determinism | Canonical parts, fixed example identities, generator check | CI across supported environments |
-| Tests/CI | Network-blocked tests, safety cases, configured workflows | Exact candidate workflow results |
+| Determinism | Canonical parts, fixed example identities, generator check | Recorded tests on supported environments |
+| Local verification | Network-blocked tests, safety cases, package and repository checks | Exact candidate local results; optional online audit |
 | Public documentation | README, support matrix, threat model, operations, data, migration | Owner review and actual screenshots/demo |
 | Portfolio evidence | Honest capability wording and release checklist | Demonstrated cloud/visual results, no invented metrics |
 

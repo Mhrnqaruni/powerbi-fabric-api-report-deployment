@@ -1,25 +1,21 @@
-## Purpose and scope
+## Summary
 
-What changes, and what remains out of scope?
+Describe the problem, supported behavior, and scope of this change.
 
-## Evidence
+## Local verification
 
-- Base SHA:
-- Candidate SHA:
-- Offline tests / generator / package checks:
-- Upstream schema snapshot and validation result:
-- Live workspace tests (or explicitly not run):
+- [ ] `python scripts/verify_local.py`
+- [ ] Optional lint/type/audit results recorded, including unavailable checks
+- [ ] Generated artifacts and documentation reviewed
 
-## Safety and provenance
+Record the candidate commit, environment, and actual results. Do not infer cloud success from mock tests.
 
-- Exact target selection / mutation / recovery impact:
-- Authentication, schema, or API-contract changes and official references:
-- Data, asset, license, and history impact:
-- Private metadata and secret review:
+## Safety and privacy
 
-## Review gates
+State whether target selection, authentication, writes, recovery, data rights, or file handling changed.
+Never include credentials, private definitions, run journals, or real resource identifiers.
 
-- [ ] No credentials, private plans/journals, or unlicensed data added.
-- [ ] Failure paths and documentation updated.
-- [ ] Claims match actual evidence.
-- [ ] No unrelated production action, history rewrite, or release.
+## Remaining limitations
+
+List any unverified live behavior and the rollback/recovery implications.
+

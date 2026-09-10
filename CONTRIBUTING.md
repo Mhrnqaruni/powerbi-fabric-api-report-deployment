@@ -30,10 +30,10 @@ A mock response or successful schema check is not a substitute for levels 3 or 4
 
 ## Changes to safety boundaries
 
-Changes to endpoint allowlists, authentication, retries, target selection, journal states, recovery, file loading, or CI permissions need a dedicated safety explanation. New mutation types are out of scope until separately designed and tested. Never relax unknown-outcome handling just to make retries more convenient.
+Changes to endpoint allowlists, authentication, retries, target selection, journal states, recovery, file loading, or local check permissions need a dedicated safety explanation. New mutation types are out of scope until separately designed and tested. Never relax unknown-outcome handling just to make retries more convenient.
 
 ## Maintainer checklist
 
-Before merging, review the diff and generated files, confirm CI results for the exact SHA, verify data/asset rights, and follow `docs/RELEASE_CHECKLIST.md`. Configure branch protection and required checks in GitHub separately. This repository does not automatically change account settings, publish packages, or deploy on every push.
+Before merging, review the diff and generated files, run local checks against the exact candidate, verify data/asset rights, and follow `docs/RELEASE_CHECKLIST.md`. Configure branch protection and review requirements in GitHub separately. GitHub Actions are intentionally not included. This repository does not automatically change account settings, publish packages, or deploy on every push.
 
 Be respectful and constructive. Discuss the work, not personal characteristics, and do not post another contributor's private information.
