@@ -209,7 +209,7 @@ class Artifact:
                 raise ValidationError("Page displayName is required.")
             for dimension in ("width", "height"):
                 value = page.get(dimension)
-                if type(value) not in {int, float} or value <= 0:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
                     raise ValidationError("Pages require positive dimensions.")
             tabs: set[float] = set()
             for visual_path in self.parts:

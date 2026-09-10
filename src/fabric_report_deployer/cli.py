@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 from uuid import NAMESPACE_URL, uuid5
 
 from . import __version__
@@ -29,7 +29,8 @@ def _offline_target() -> Target:
     # Deliberately synthetic. Offline plans are rejected by deploy, regardless of their IDs.
     values = [str(uuid5(NAMESPACE_URL, "fabric-report-deployer/offline/" + name))
               for name in ("tenant", "workspace", "model")]
-    return Target(*values, environment="test", display_name="Synthetic example - offline only")
+    return Target(values[0], values[1], values[2], environment="test",
+                  display_name="Synthetic example - offline only")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -90,7 +91,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         root.print_help()
         return 0
     try:
-        result = None
+        result: dict[str, Any] | None = None
+        target: Target | None = None
         if args.command == "schemas":
             artifact = (Artifact.from_directory(args.source) if args.source
                         else load_backup(args.backup)[1])
