@@ -1,304 +1,198 @@
-# Power BI as Code — Fabric REST API Report Deployment
+# Fabric Report Deployer
 
-> **Deploy Power BI reports from the terminal, no browser required.**
-> Push any CSV dataset to Power BI and create a fully live, multi-page interactive report — entirely through REST APIs.
-> No `.pbix` surgery. No binary files. No reverse-engineering internals.
+**Version-controlled Power BI reports, with a deployment plan you can inspect.**
 
----
+A focused Python CLI for validating, building, planning, deploying, and verifying
+**enhanced PBIR** report definitions through the Microsoft Fabric REST API.
+Updates use exact report IDs, retain a private backup, and have an explicit
+report-definition recovery workflow.
 
-## What This Repo Is
+[Quick start](#quick-start) · [Architecture](docs/ARCHITECTURE.md) ·
+[Live walkthrough](docs/LIVE_VALIDATION.md) · [Recovery](docs/OPERATIONS.md) ·
+[Verification evidence](docs/VERIFICATION.md)
 
-This repo documents and implements two generations of deploying Power BI reports programmatically:
+> **Status: 0.1.0rc3 — public release candidate.** Offline tests, deterministic
+> example generation, and package checks are documented below. Power BI Desktop
+> opening, live Fabric deployment, and rendered visuals have not been verified.
+> This is a portfolio/reference implementation, not a production certification.
 
-| Folder | Approach | Status |
-|---|---|---|
-| `old-approach/` | `.pbix` surgery — ZIP manipulation, binary DataModel, UTF-16 encoding | Works but fragile |
-| `new-approach/` | PBIR format + Fabric REST API v1 — plain JSON, no binary | **Recommended** |
+## Why this project exists
 
-The full story of why the old approach works but is wrong, and exactly how the new approach fixes it, is in:
+Report deployment involves more than sending JSON. A useful workflow identifies
+exactly what will change, validates its target, handles asynchronous operations,
+and preserves enough evidence to recover from a lost response.
 
-**[`Correct-PowerBI-CLI.md`](./Correct-PowerBI-CLI.md)** ← start here
+This project implements that workflow for a deliberately narrow report profile.
+It complements, rather than replaces, Microsoft's
+[Fabric CLI](https://learn.microsoft.com/en-us/rest/api/fabric/articles/fabric-command-line-interface)
+and [fabric-cicd](https://github.com/microsoft/fabric-cicd).
+See the [architecture decision](docs/adr/0001-scope-and-tradeoffs.md) for scope and tradeoffs.
 
----
+## Capabilities
 
-## Quick Result
+| Capability | What the tool does |
+|---|---|
+| Offline validation | Checks supported PBIR paths, page/visual identities, geometry, and declared column/measure references. |
+| Deterministic build | Produces canonical JSON and base64 definition parts with stable fingerprints. |
+| Upstream schema validation | Explicitly downloads a Microsoft schema snapshot, then validates offline against its hash-checked cache. |
+| Plan-first deployment | Shows exact target, artifact fingerprints, file changes, and effects before a write. Offline plans cannot authorize deployment. |
+| Exact targeting | Updates require a report ID. Names are only an additional assertion or a creation-collision check. |
+| Failure handling | Supports pagination, bounded read retries, `Retry-After`, operation polling, and uncertain write outcomes without blind write retries. |
+| Recovery | Saves pre-update report definitions, records private journals, verifies results, and supports explicit same-report restoration. |
 
-Running the new approach on NVDA stock data (474,494 minute-level rows, 2021–2026) produces a **3-page live Power BI report** with 9 visuals:
+**Not included:** data ingestion or refresh, semantic-model deployment, push-model
+creation, implicit rebinding, metadata/label changes, deletion, custom visuals,
+bookmarks/mobile layouts, or universal tenant/PBIR support. The CLI accepts only
+`test` and `development` environment labels. **Those labels are operator assertions;
+they do not detect whether a workspace actually contains production resources.**
 
-- **Page 1 — Price Overview:** Daily close price line chart + volume bar chart
-- **Page 2 — Returns & Volatility:** Daily return % line + price range area chart
-- **Page 3 — Summary:** 4 KPI cards (all-time high/low, best/worst day) + full history line
+## Quick start
 
-Deployed in a single terminal session. No Power BI Desktop required. No `.pbix` file involved.
-
----
-
-## Requirements
-
-### Accounts
-- Microsoft account with **Power BI Pro** or **Microsoft Fabric Free Trial** license
-- Verify at: https://app.powerbi.com — if you can create workspaces, you have enough
-
-### Software
-| Tool | Version used | Install |
-|---|---|---|
-| Python | 3.8+ (used 3.10.6) | https://python.org |
-| Node.js | 14+ (used v24.13.0) | https://nodejs.org |
-| Power BI CLI | 1.3.3 | `npm install -g @powerbi-cli/powerbi-cli` (as admin) |
-| Azure CLI | 2.x | https://aka.ms/installazurecliwindows |
-
-### Python library
-```bash
-pip install requests
-```
-
----
-
-## Getting Started — New Approach (Recommended)
-
-Follow these steps exactly in order. Full explanation of every step is in [`Correct-PowerBI-CLI.md`](./Correct-PowerBI-CLI.md).
-
-### Step 1 — Install and log in
+Requires **Python 3.11–3.13**. No Microsoft account is needed for this offline path.
+Run from the repository root:
 
 ```bash
-# Install Power BI CLI (open terminal as Administrator on Windows)
-npm install -g @powerbi-cli/powerbi-cli
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -e .
 
-# Install Azure CLI from: https://aka.ms/installazurecliwindows
-
-# Install Python library
-pip install requests
-
-# Login to Power BI (for data push)
-pbicli login
-# → Browser opens. Sign in. Token saved at ~/.powerbi-cli/accessTokens.json
-
-# Login to Azure CLI (for Fabric API — report deployment)
-az login --use-device-code
-# → Shows a code in terminal. Open https://microsoft.com/devicelogin in any browser.
-#   Enter the code, sign in with the same Microsoft account.
+fabric-report validate --source examples/Synthetic.Report --contract examples/model-contract.json
+fabric-report build --source examples/Synthetic.Report --contract examples/model-contract.json --out .fabric-report/build.json
+fabric-report plan --source examples/Synthetic.Report --contract examples/model-contract.json --out .fabric-report/offline-plan.json
 ```
 
-> **Why two logins?** The Power BI data API (`api.powerbi.com`) and the Fabric report API (`api.fabric.microsoft.com`) are separate services requiring separate OAuth tokens. This is the most important thing to understand. See [`Correct-PowerBI-CLI.md § 3`](./Correct-PowerBI-CLI.md#3-logging-in--two-different-auth-systems).
+The core has **no third-party runtime dependencies**. Running `fabric-report`
+without a subcommand prints help and does nothing else.
+`python -m fabric_report_deployer` is the equivalent module entry point.
+Outputs are never silently overwritten; use a new output filename on repeated runs.
 
-### Step 2 — Create a workspace
+The example has **120 deterministic synthetic records, three pages, nine visuals,
+and 17 report parts**. Its semantic model embeds the generated data in an M literal
+table, so no market-data download or local-file gateway is required. The CSV is a
+reproducibility fixture, not a live feed. [Data definitions and expected values](docs/DATA.md)
+explain the sample. These are demonstrations, not investment analytics.
+
+### Validate against Microsoft's schemas
+
+The acquisition step requires internet access but no Microsoft credentials:
 
 ```bash
-pbicli workspace create --workspace "MyProjectName"
+python -m pip install -e ".[schema]"
+fabric-report schemas fetch --source examples/Synthetic.Report --out .schema-cache
+fabric-report validate --source examples/Synthetic.Report --contract examples/model-contract.json --schema-cache .schema-cache
 ```
 
-The output includes an `id` field. Copy it — this is your `WORKSPACE_ID`.
+Retain and review the cache manifest. Validation performs no downloads. A checksum
+checks consistency with that manifest; it does not authenticate the publisher or
+prove that a report renders. Without a cache, validation reports
+`structural-and-contract`, not full Microsoft schema validation.
 
-> Use `--workspace`, not `--name`. `--name` does not exist and will throw an error.
-
-### Step 3 — Configure the project
-
-Open `new-approach/config.py` and fill in your values:
-
-```python
-WORKSPACE_ID = 'paste-your-workspace-id-here'
-DATASET_ID   = None              # leave as None for first run
-DATASET_NAME = 'My Dataset'
-TABLE_NAME   = 'MyTable'         # no spaces
-REPORT_NAME  = 'My Report'
-CSV_PATH     = os.path.join(HERE, '../NVDA.csv')  # path to your CSV
-```
-
-### Step 4 — Push your data
+## Local tests and package checks
 
 ```bash
-cd new-approach
-py -3 push_data.py
+python -m pip install -e ".[dev]"
+python scripts/verify_local.py
+
+# Optional installed lint/type tools and an explicitly online vulnerability audit:
+python -m pip install -e ".[quality]"
+python scripts/verify_local.py --quality --audit
 ```
 
-Output:
-```
-Aggregated: 1254 trading days
-Creating push dataset 'NVDA Stock Data' ...
-  Dataset created: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+The default runner checks source policy, the generated example, offline tests with
+coverage, package builds, and wheel contents. Reports go into ignored
+`.fabric-report/checks/`. The final review recorded **273 passing offline tests**;
+see [the exact verification record](docs/VERIFICATION.md) and
+[the issues repaired](docs/FINAL_REVIEW.md). There are **no GitHub Actions workflows**.
 
->>> IMPORTANT: Paste this into config.py: DATASET_ID = 'xxxxxxxx-...' <<<
-```
+Tests use simulated API responses and no cloud credentials. The development pin is
+pytest 9.0.3, but this review environment had 9.0.2 and could not download packages.
+Final lint/type checks and a fresh dependency audit remain explicitly unverified.
+Do not treat an unavailable check as a passing one.
 
-Paste that Dataset ID into `config.py`.
+## Live deployment workflow
 
-### Step 5 — Deploy the report
+First follow [the disposable-workspace walkthrough](docs/LIVE_VALIDATION.md).
+Publish the example's semantic model using a compatible Power BI Desktop
+installation and record its model ID. The CLI does not provision cloud resources
+other than the explicitly requested report.
+
+Copy `examples/target.example.json` to `.fabric-report/target.json`, replace the
+placeholders with your own IDs, and select the intended development/test workspace.
+The placeholders deliberately fail validation. Keep this configuration private.
 
 ```bash
-py -3 deploy_report.py
+az login --tenant YOUR_TENANT_ID --allow-no-subscriptions
+fabric-report plan --source examples/Synthetic.Report --contract examples/model-contract.json --schema-cache .schema-cache --target .fabric-report/target.json --online --out .fabric-report/online-plan.json
+
+# Review the plan, then use its exact plan_sha256:
+fabric-report deploy --source examples/Synthetic.Report --contract examples/model-contract.json --schema-cache .schema-cache --target .fabric-report/target.json --plan .fabric-report/online-plan.json --confirm REVIEWED_PLAN_SHA256 --expected-workspace YOUR_WORKSPACE_ID --allow-create
 ```
 
-Output:
-```
-Auth: Azure CLI (Fabric scope) [correct]
-Built PBIR definition files: ...
-Searching for 'My Report' in workspace ...
-  Not found. Calling createReport ...
-  202 Accepted — async operation xxxxxxxx-...
-  LRO: Succeeded 100%
+An online plan performs non-mutating reads, including definition-retrieval **POST**
+operations. Deployment validates the plan again after preflight and, after token
+acquisition, immediately before request dispatch. Approval expires after 30 minutes;
+network activity does not extend it. This is a client-side check, not a server-side
+transaction or a guarantee about when the service accepts a request.
 
-============================================================
-  Report: My Report
-  ID:     xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-  URL:    https://app.powerbi.com/groups/YOUR_WORKSPACE_ID
-============================================================
-```
+After creation, save the returned `report_id` in the private target configuration.
+Future updates address that exact report and do not require `--allow-create`.
+Changes in the report, target, source, schema snapshot, or model's field contract
+require a fresh plan. The model fingerprint covers column names/types and measure
+names—not DAX expressions, data, relationships, or access policies.
 
-Open that URL in any browser. Your report is live.
-
-### Step 6 — Updating later
-
-```bash
-# Refresh data only (new CSV, same schema):
-py -3 push_data.py
-
-# Update report layout only (changed visuals/pages in deploy_report.py):
-py -3 deploy_report.py
-
-# Both at once:
-py -3 push_data.py && py -3 deploy_report.py
+```mermaid
+flowchart LR
+    A[PBIR source and model contract] --> B[Validate and build]
+    B --> C[Online non-mutating plan]
+    C --> D[Confirmation and drift checks]
+    D --> E[Private backup and journal]
+    E --> F[Create or update]
+    F --> G[Poll and verify definition]
+    E -. recovery .-> H[Explicit restore]
 ```
 
----
+## Recovery and safety boundaries
 
-## Adapting to Your Own Dataset
+**Do not repeat a write after a timeout.** It may have succeeded remotely. Preserve
+its journal and reconcile using the recorded operation handle. A matching report
+snapshot alone does not prove that an older asynchronous write has finished.
+Without a handle, operator attestation requires separate service-side investigation;
+it is recorded as attestation, not API proof. See [recovery commands](docs/OPERATIONS.md).
 
-The new approach works with **any CSV**. You only change three things:
+Local locks serialize operations sharing the same state directory. Corrupt journals
+block deployment rather than being ignored. Neither safeguard prevents another
+computer or a browser session from racing a deployment.
 
-**1. `config.py`** — names and paths  
-**2. `push_data.py`** — CSV column names and aggregation logic  
-**3. `deploy_report.py` Section 4** — the `pages` array with your visuals
+A verified definition means the supported artifact and semantic-model binding match.
+It does not establish DAX correctness, successful model refresh, visual rendering,
+accessibility, or correct business results. Restoration is **report-definition-only**:
+not model data, labels, permissions, or whole-environment rollback.
 
-### Visual building blocks
+## Repository structure
 
-```python
-# Line chart (great for time series):
-xy_vc(x, y, width, height, "lineChart", "date_col", "value_col", 0, "Chart Title")
-
-# Bar chart (great for categories):
-xy_vc(x, y, width, height, "columnChart", "category_col", "amount_col", 0, "Title")
-
-# KPI card (single number):
-card_vc(x, y, width, height, "value_col", 3, "Max Value Label")
-
-# Aggregation codes: 0=Sum  1=Avg  2=Min  3=Max
-# Canvas is 1280 × 720 pixels
+```text
+src/fabric_report_deployer/  CLI, artifacts, contracts, auth, HTTP, deployment, state validation
+examples/                   Synthetic PBIP/PBIR/model, CSV, field contract, target template
+scripts/                    Example generator, local checks, build and opt-in smoke helper
+tests/                      Offline unit, API-contract, recovery and adversarial regressions
+docs/                       Architecture, operations, security, compatibility and evidence
+.github/                    Issue and pull-request templates only
 ```
 
-### Example: Sales dataset
+[Authentication](docs/AUTHENTICATION.md) · [Compatibility](docs/COMPATIBILITY.md) ·
+[Security model](docs/SECURITY_MODEL.md) · [Migration](docs/MIGRATION.md) ·
+[Release checklist](docs/RELEASE_CHECKLIST.md) · [Contributing](CONTRIBUTING.md)
 
-```python
-# config.py
-DATASET_NAME = 'Sales Data'
-TABLE_NAME   = 'Sales'
-REPORT_NAME  = 'Sales Dashboard'
+## License and security
 
-# deploy_report.py — pages section
-pages = [
-    mk_page(0, "ReportSection1", "Revenue", 0, [
-        xy_vc(0,   0, 1280, 360, "lineChart",   "order_date", "revenue",  0, "Daily Revenue"),
-        xy_vc(0, 360, 1280, 360, "columnChart", "region",     "revenue",  0, "Revenue by Region"),
-    ]),
-    mk_page(1, "ReportSection2", "KPIs", 1, [
-        card_vc(  0, 0, 320, 200, "revenue",  0, "Total Revenue"),
-        card_vc(320, 0, 320, 200, "revenue",  3, "Best Day"),
-        card_vc(640, 0, 320, 200, "quantity", 0, "Units Sold"),
-        card_vc(960, 0, 320, 200, "margin",   1, "Avg Margin"),
-    ]),
-]
-```
+Original code, documentation, and synthetic fixtures use the [MIT License](LICENSE).
+Microsoft schemas are acquired separately and retain their own terms; see
+[third-party notices](THIRD_PARTY_NOTICES.md). Report vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md). Never include tokens, private definitions,
+plans, or run journals in public issues.
 
-See **[`Correct-PowerBI-CLI.md § 15`](./Correct-PowerBI-CLI.md#15-adapting-this-to-any-dataset)** for the complete step-by-step adaptation guide.
-
----
-
-## Repo Structure
-
-```
-powerbi-fabric-api-report-deployment/
-│
-├── README.md                        ← this file
-├── Correct-PowerBI-CLI.md           ← COMPLETE GUIDE — new approach (start here)
-├── PowerBI-CLI.md                   ← OLD APPROACH guide — documented for reference
-├── NVDA.csv                         ← example dataset (474k rows, NVIDIA stock 2021-2026)
-│
-├── new-approach/                    ← RECOMMENDED — Fabric REST API, PBIR format
-│   ├── config.py                    ← edit this: workspace ID, dataset ID, names
-│   ├── push_data.py                 ← Step 1: push CSV data to Power BI push dataset
-│   ├── deploy_report.py             ← Step 2: build PBIR and deploy via Fabric API
-│   └── report/
-│       ├── .platform                ← Fabric item metadata (logicalId, displayName)
-│       ├── definition.pbir          ← dataset binding — generated on deploy
-│       └── report.json              ← full report layout — generated on deploy
-│
-└── old-approach/                    ← LEGACY — kept for reference only
-    ├── push_to_powerbi.js           ← Node.js data push (still works)
-    └── create_report.py             ← .pbix surgery (fragile — see docs for why)
-```
-
----
-
-## The Old Approach vs New Approach
-
-If you want to understand why the old approach works but shouldn't be used for new projects, see [`PowerBI-CLI.md`](./PowerBI-CLI.md) for the full old documentation. Brief summary:
-
-| | Old approach (`old-approach/`) | New approach (`new-approach/`) |
-|---|---|---|
-| How it deploys | Downloads `sample.pbix`, cracks open the ZIP, swaps internal files, reimports as binary blob | Sends plain JSON files to Fabric REST API |
-| DataModel binary | Required — must be borrowed from a real `.pbix` | Not needed at all |
-| Encoding | `Report/Layout`, `Version`, `Metadata` must be UTF-16 LE without BOM | Plain UTF-8 everywhere |
-| What breaks it | Microsoft changing `.pbix` internals | Nothing — API is versioned |
-| How to update | Full reimport of binary blob | `updateDefinition` — sends only changed JSON |
-| Auth tokens needed | 1 (pbicli) | 2 (pbicli for data + Azure CLI for reports) |
-| Microsoft's direction | Legacy, will be deprecated | Official current standard |
-
-The old approach was a hard-won hack that proved the concept. The new approach is how Microsoft intends it to be done.
-
----
-
-## Common Errors and Fixes
-
-| Error | Cause | Fix |
-|---|---|---|
-| `EPERM: operation not permitted` | npm needs admin rights | Run terminal as Administrator |
-| `unknown option '--name'` | Wrong pbicli flag | Use `--workspace` not `--name` |
-| `401 Unauthorized` from Fabric API | pbicli token rejected by Fabric API | Run `az login --use-device-code` |
-| `az` not found by Python script | Azure CLI not in PATH seen by subprocess | Script auto-tries the full install path |
-| Empty response from pbicli rest | Git Bash converts `/v1.0/...` to Windows path | Always use full URL: `https://api.powerbi.com/...` |
-| Visual renders blank (no error) | `queryRef` doesn't match `Name` in Select | Must match exactly: `Sum(TABLE.column)` |
-| `RequestedFileIsEncryptedOrCorrupted` | Wrong encoding in old .pbix approach | Use new approach — no encoding issues |
-
-Full error reference: [`Correct-PowerBI-CLI.md § 14`](./Correct-PowerBI-CLI.md#14-errors-encountered-and-how-they-were-solved)
-
----
-
-## Key API Endpoints Reference
-
-### Power BI REST API — for data (token from `pbicli login`)
-```
-Base: https://api.powerbi.com/v1.0/myorg
-
-POST   /groups/{wid}/datasets                                   Create push dataset
-POST   /groups/{wid}/datasets/{did}/tables/{tbl}/rows           Push rows
-DELETE /groups/{wid}/datasets/{did}/tables/{tbl}/rows           Clear rows
-```
-
-### Fabric REST API — for reports (token from `az login`)
-```
-Base: https://api.fabric.microsoft.com/v1
-
-GET    /workspaces/{wid}/items?type=Report                      List reports
-POST   /workspaces/{wid}/reports                                Create report
-POST   /workspaces/{wid}/reports/{rid}/updateDefinition         Update report layout
-GET    /operations/{operationId}                                Poll async (202) result
-```
-
----
-
-## License
-
-MIT — use freely, adapt for your own datasets and reports.
-
----
-
-*Built with [Claude Code](https://claude.ai/code)*
+This branch replaces the old PBIX/PBIR-Legacy experiment in the current tree.
+It does **not** erase the previously published dataset, resource identifiers, or
+commit metadata from Git history. The owner's separate history/data decision is
+recorded in [migration guidance](docs/MIGRATION.md).

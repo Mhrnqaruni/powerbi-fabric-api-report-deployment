@@ -1,27 +1,43 @@
-# Power BI binary files — large, not human-readable, not useful in source control
-*.pbix
-
-# Python cache
+# Local environments / Python
+.venv/
+venv/
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+coverage.json
+htmlcov/
+.ruff_cache/
+.mypy_cache/
 
-# Old "new approach" folder with spaces — replaced by clean new-approach/
-new approach/
+# Private deployment metadata, backups and credentials
+.fabric-report/
+.schema-cache*/
+.local/
+.env
+.env.*
+*.local.json
+*.local.toml
+.azure/
+.aws/
+*.pem
+*.key
+*.pfx
+*.p12
 
-# Duplicate CSV (kept at repo root only)
-# NVDA.csv in subfolders is excluded
+# Power BI local caches / binary exports
+**/.pbi/
+*.pbix
+*.pbit
 
-# Scratch / temp files
-schema.json
-batch.json
-
-# OS files
+# Isolated package checks and operating-system files
+.package-smoke/
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
-desktop.ini
-
-# Editor
-.vscode/
-*.code-workspace

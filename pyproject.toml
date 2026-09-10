@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools==82.0.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabric-report-deployer"
+version = "0.1.0rc3"
+description = "Plan, validate and deploy enhanced PBIR reports with explicit targets and recoverable updates."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Mhrnqaruni"}]
+keywords = ["powerbi", "fabric", "pbir", "deployment", "analytics-engineering"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+  "Topic :: Software Development :: Build Tools",
+]
+dependencies = []
+
+[project.optional-dependencies]
+schema = ["jsonschema==4.26.0", "referencing==0.37.0"]
+dev = ["pytest==9.0.3", "pytest-cov==7.0.0", "jsonschema==4.26.0", "referencing==0.37.0"]
+quality = ["ruff==0.16.6", "mypy==1.19.1", "pip-audit==2.10.1"]
+
+[project.scripts]
+fabric-report = "fabric_report_deployer.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Mhrnqaruni/powerbi-fabric-api-report-deployment"
+Issues = "https://github.com/Mhrnqaruni/powerbi-fabric-api-report-deployment/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fabric_report_deployer = ["py.typed"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["live: requires explicitly approved disposable Fabric workspace"]
+
+[tool.coverage.run]
+branch = true
+source = ["fabric_report_deployer"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/fabric_report_deployer"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true

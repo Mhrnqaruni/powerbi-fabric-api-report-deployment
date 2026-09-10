@@ -1,0 +1,9 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/pagesMetadata/1.0.0/schema.json",
+  "activePageName": "price_overview",
+  "pageOrder": [
+    "price_overview",
+    "returns_range",
+    "sample_summary"
+  ]
+}
