@@ -63,23 +63,40 @@ class UrllibTransport:
                 body: bytes | None, timeout: float) -> Response:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         opener = urllib.request.build_opener(NoRedirect())
+        deadline = time.monotonic() + timeout
         try:
             try:
                 response = opener.open(request, timeout=timeout)
             except urllib.error.HTTPError as error:
                 response = error
             with response:
-                deadline = time.monotonic() + timeout
+                length_header = response.headers.get("Content-Length")
+                expected_length = None
+                if length_header is not None:
+                    if not re.fullmatch(r"[0-9]{1,12}", length_header):
+                        raise TransportFailure("Invalid response length.")
+                    expected_length = int(length_header)
+                    if expected_length > MAX_TOTAL:
+                        raise TransportFailure("Response limit exceeded.")
                 chunks: list[bytes] = []
                 size = 0
+                # read1 returns after one buffered read rather than waiting to fill a
+                # large buffer while a slow peer repeatedly resets a socket timeout.
+                read = getattr(response, "read1", response.read)
                 while True:
-                    chunk = response.read(64 * 1024)
+                    if time.monotonic() >= deadline:
+                        raise TransportFailure("Response time budget exceeded.")
+                    chunk = read(64 * 1024)
+                    if time.monotonic() >= deadline:
+                        raise TransportFailure("Response time budget exceeded.")
                     if not chunk:
                         break
                     size += len(chunk)
                     if size > MAX_TOTAL or time.monotonic() > deadline:
                         raise TransportFailure("Response limit exceeded.")
                     chunks.append(chunk)
+                if expected_length is not None and size != expected_length:
+                    raise TransportFailure("Incomplete response body.")
                 return Response(response.code, dict(response.headers), b"".join(chunks))
         except (urllib.error.URLError, OSError, TimeoutError, HTTPException):
             raise TransportFailure("HTTP transport failed.") from None
@@ -148,9 +165,17 @@ class FabricClient:
         if seconds > self.max_wait or (deadline is not None and self.clock() + seconds >= deadline):
             raise ApiError("Server wait exceeds the operation budget; no early retry was sent.")
         self.sleep(seconds)
+        if deadline is not None and self.clock() >= deadline:
+            raise ApiError("Operation deadline exceeded; no further request was sent.")
+
+    def _remaining(self, deadline: float | None) -> float:
+        remaining = self.timeout if deadline is None else min(self.timeout, deadline - self.clock())
+        if remaining <= 0:
+            raise ApiError("Operation deadline exceeded; completion is not established.")
+        return remaining
 
     def request(self, method: str, path: str, *, body: Any = None,
-                mutating: bool = False) -> Response:
+                mutating: bool = False, deadline: float | None = None) -> Response:
         if mutating and not self.write_enabled:
             raise ValidationError("This client is read-only; cloud mutation is disabled.")
         url = fabric_url(path)
@@ -170,6 +195,7 @@ class FabricClient:
                 raise ValidationError("Only approved non-mutating definition POSTs are allowed in read mode.")
         attempts = 1 if mutating else self.max_attempts
         for attempt in range(attempts):
+            self._remaining(deadline)
             headers = {"Authorization": "Bearer " + self.auth.token(),
                        "Content-Type": "application/json",
                        "User-Agent": "fabric-report-deployer/" + __version__,
@@ -177,20 +203,23 @@ class FabricClient:
             try:
                 response = self.transport.request(method, url, headers,
                                                   None if body is None else canonical(body),
-                                                  self.timeout)
+                                                  self._remaining(deadline))
             except TransportFailure:
                 if mutating:
                     raise OutcomeUnknown("Write outcome is unknown. Inspect the journal and remote target before retrying.") from None
                 if attempt + 1 == attempts:
                     raise ApiError("Read request failed after bounded transport retries.") from None
-                self._wait(float(2 ** attempt))
+                self._wait(float(2 ** attempt), deadline)
                 continue
+            if deadline is not None and self.clock() >= deadline and mutating:
+                raise OutcomeUnknown("Write response arrived after its deadline. Reconcile before retrying.")
+            self._remaining(deadline)
             if response.status in {200, 201, 202, 204}:
                 return response
             if response.status == 401:
                 raise AuthenticationError("Fabric rejected authentication. Check tenant, login and delegated scopes.")
             if not mutating and response.status in {429, 500, 502, 503, 504} and attempt + 1 < attempts:
-                self._wait(retry_delay(response, float(2 ** attempt)))
+                self._wait(retry_delay(response, float(2 ** attempt)), deadline)
                 continue
             if mutating and (response.status == 408 or response.status >= 500):
                 raise OutcomeUnknown("Timeout/server error after a write: its outcome is unknown. Reconcile before retrying.")
@@ -213,6 +242,8 @@ class FabricClient:
 
     def _finish(self, response: Response, *, result_required: bool) -> dict[str, Any]:
         if response.status != 202:
+            if response.status not in ({200, 201} if result_required else {200}):
+                raise ApiError("Unexpected operation completion status; no success is assumed.")
             return response.json() if result_required else {}
         identifier = response.header("x-ms-operation-id")
         if identifier:
@@ -232,7 +263,9 @@ class FabricClient:
         current = response
         for _ in range(300):
             self._wait(retry_delay(current, 1.0), deadline)
-            current = self.request("GET", poll_url)
+            current = self.request("GET", poll_url, deadline=deadline)
+            if current.status != 200:
+                raise ApiError("Unexpected operation-state response status.")
             status = current.json().get("status")
             if status in {"Failed", "Canceled", "Cancelled"}:
                 raise OperationFailed("Fabric operation reached an unsuccessful terminal state.")
@@ -241,7 +274,7 @@ class FabricClient:
                     return {}
                 result_url = current.header("Location") or poll_url + "/result"
                 result_url = operation_url(result_url, identifier, result=True)
-                result = self.request("GET", result_url)
+                result = self.request("GET", result_url, deadline=deadline)
                 if result.status != 200:
                     raise ApiError("Operation result is not yet available; no success was reported.")
                 return result.json()

@@ -81,6 +81,8 @@ def parser() -> argparse.ArgumentParser:
     repair.add_argument("--run", type=Path, required=True)
     repair.add_argument("--expected-workspace", required=True)
     repair.add_argument("--report-id")
+    repair.add_argument("--operation-id", help="Exact matching write operation ID recovered from service evidence.")
+    repair.add_argument("--confirm-completed", help="Exact run ID; attest completion only after service-side investigation.")
     return root
 
 
@@ -108,7 +110,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "reconcile":
             target = Target.from_dict(read_json(args.run / "journal.json")["target"])
             result = reconcile(_client(target), args.run, expected_workspace=args.expected_workspace,
-                               report_id=args.report_id)
+                               report_id=args.report_id, operation_id=args.operation_id,
+                               confirm_completed=args.confirm_completed)
         elif args.command == "inspect":
             target = Target.load(args.target)
             if not target.report_id:
@@ -150,6 +153,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     raise ValidationError("Verification requires a target.")
                 result = verify(_client(target), artifact, target)
         print(json.dumps(result, indent=2, sort_keys=True))
+        if args.command == "reconcile" and result and result.get("status") == "failed":
+            return 4
         if args.command == "verify" and result and not result["matches"]:
             return 6
         return 0

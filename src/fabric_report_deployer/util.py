@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -44,11 +45,35 @@ def _constant(value: str) -> Any:
     raise ValidationError("Non-finite JSON numbers are not allowed.")
 
 
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValidationError("Non-finite JSON numbers are not allowed.")
+    return result
+
+
+def _check_unicode(value: Any) -> None:
+    if isinstance(value, str):
+        value.encode("utf-8", errors="strict")
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            _check_unicode(key)
+            _check_unicode(child)
+    elif isinstance(value, list):
+        for child in value:
+            _check_unicode(child)
+
+
 def json_loads(data: bytes | str) -> Any:
     try:
-        return json.loads(data, object_pairs_hook=_pairs, parse_constant=_constant)
+        # json.loads(bytes) auto-detects UTF-16/32; the public artifact contract is UTF-8.
+        text = data.decode("utf-8", errors="strict") if isinstance(data, bytes) else data
+        value = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant,
+                           parse_float=_finite_float)
+        _check_unicode(value)
+        return value
     except (ValueError, UnicodeError, RecursionError):
-        raise ValidationError("Invalid UTF-8 JSON, excessive nesting, or non-finite number.") from None
+        raise ValidationError("Invalid UTF-8 JSON, Unicode string, excessive nesting, or non-finite number.") from None
 
 
 def canonical(value: Any) -> bytes:

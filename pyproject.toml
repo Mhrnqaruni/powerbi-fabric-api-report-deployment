@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fabric-report-deployer"
-version = "0.1.0rc2"
+version = "0.1.0rc3"
 description = "Plan, validate and deploy enhanced PBIR reports with explicit targets and recoverable updates."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -172,7 +172,9 @@ def test_unknown_create_blocks_retries_and_can_be_reconciled(client, memory, art
     with pytest.raises(ConflictError):
         apply(client, artifact, contract, target, plan, tmp_path)
     assert len(memory.writes) == 1
-    recovered = reconcile(client, run, expected_workspace=target.workspace_id, report_id=IDS["report"])
+    # A lost response needs separately established completion, not just a matching snapshot.
+    recovered = reconcile(client, run, expected_workspace=target.workspace_id,
+                          report_id=IDS["report"], confirm_completed=run.name)
     assert recovered["status"] == "verified"
     assert read_json(run / "journal.json")["status"] == "verified"
     assert len(memory.writes) == 1

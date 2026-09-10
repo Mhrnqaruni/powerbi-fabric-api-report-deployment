@@ -17,7 +17,7 @@ from .util import (MAX_FILE, MAX_PARTS, MAX_TOTAL, canonical, digest, json_diges
 
 REQUIRED = {"definition.pbir", "definition/report.json", "definition/version.json",
             "definition/pages/pages.json"}
-IGNORED = {".platform", ".gitignore", "mobileState.json"}
+IGNORED = {".platform", ".gitignore"}
 VISUAL_TYPES = {"lineChart", "clusteredColumnChart", "barChart", "areaChart", "card", "tableEx"}
 SCHEMA_PREFIX = "https://developer.microsoft.com/json-schemas/fabric/item/report/"
 SCHEMA_ROLES = {
@@ -69,9 +69,9 @@ def model_binding(document: dict[str, Any]) -> str:
 
 
 def _allowed(path: str) -> bool:
-    if path in REQUIRED or path == "semanticModelDiagramLayout.json":
-        return True
-    if path.startswith("definition/") and path.endswith(".json"):
+    # A Microsoft URL on an arbitrary file is not a supported report-part contract.
+    # Optional bookmarks/mobile/extensions need their own tests before being accepted.
+    if _schema_role(path) is not None:
         return True
     if path.startswith("StaticResources/"):
         return Path(path).suffix.lower() in {".json", ".png", ".jpg", ".jpeg"}
@@ -175,6 +175,9 @@ class Artifact:
         return model_binding(self.json("definition.pbir"))
 
     def validate(self) -> None:
+        for path in self.parts:
+            if not _allowed(safe_part_path(path)):
+                raise ValidationError("Unsupported report part; nothing is silently dropped.")
         if not REQUIRED <= self.parts.keys():
             raise ValidationError("Enhanced PBIR is missing required definition files.")
         binding = self.json("definition.pbir")
@@ -221,7 +224,10 @@ class Artifact:
                 if safe_identifier(visual.get("name")) != visual_match.group(1):
                     raise ValidationError("Visual identity does not match its path.")
                 configuration = visual.get("visual", {})
-                if configuration.get("visualType") not in VISUAL_TYPES:
+                if not isinstance(configuration, dict):
+                    raise ValidationError("Visual configuration must be an object.")
+                if (not isinstance(configuration.get("visualType"), str)
+                        or configuration["visualType"] not in VISUAL_TYPES):
                     raise ValidationError("Unsupported visual type; this release supports ordinary built-in charts/cards/tables.")
                 query = configuration.get("query", {})
                 query_state = query.get("queryState", {}) if isinstance(query, dict) else {}
@@ -240,6 +246,8 @@ class Artifact:
                             raise ValidationError("Visual queryRef values must be nonempty and unique.")
                         references.add(query_ref)
                 position = visual.get("position", {})
+                if not isinstance(position, dict):
+                    raise ValidationError("Visual position must be an object.")
                 if any(type(position.get(k)) not in {int, float} for k in ("x", "y", "width", "height", "tabOrder")):
                     raise ValidationError("Visual position and keyboard tab order are required.")
                 if (position["x"] < 0 or position["y"] < 0 or position["width"] <= 0
@@ -260,7 +268,8 @@ class Artifact:
         page_order = order.get("pageOrder")
         if (not isinstance(page_order, list) or len(page_order) != len(page_names)
                 or any(not isinstance(n, str) for n in page_order) or set(page_order) != page_names
-                or order.get("activePageName") not in page_names):
+                or not isinstance(order.get("activePageName"), str)
+                or order["activePageName"] not in page_names):
             raise ValidationError("Page ordering must name each page once and select an existing active page.")
 
     def definition(self) -> dict[str, Any]:

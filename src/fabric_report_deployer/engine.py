@@ -13,7 +13,7 @@ from .config import Target
 from .contract import ModelContract
 from .errors import ConflictError, DeploymentError, OutcomeUnknown, ValidationError, VerificationError
 from .http import FabricClient, OperationFailed, Response
-from .util import json_digest, private_dir, read_json, target_lock, uuid_value, write_json
+from .util import json_digest, object_keys, private_dir, read_json, target_lock, uuid_value, write_json
 
 PLAN_LIFETIME = 1800
 
@@ -89,6 +89,20 @@ def check_plan(plan: Any, artifact: Artifact, contract: ModelContract, target: T
                *, clock: Callable[[], float] = time.time) -> None:
     if not isinstance(plan, dict):
         raise ValidationError("Invalid plan file.")
+    object_keys(plan, {"version", "mode", "created_at", "expires_at", "target", "action",
+                       "artifact", "contract_sha256", "schema_sha256", "before_sha256",
+                       "model_schema_sha256", "changes", "effects", "limitations", "plan_sha256"})
+    candidate = artifact.bind(target.semantic_model_id)
+    expected_action = "create" if target.report_id is None else (
+        "noop" if plan["before_sha256"] == candidate.fingerprint else "update")
+    expected_effects = [] if expected_action == "noop" else [
+        "Create report" if expected_action == "create" else
+        "Replace report definition; preserve item metadata"]
+    if plan["action"] != expected_action or plan["effects"] != expected_effects:
+        raise ValidationError("Plan action/effects disagree with its target and artifact.")
+    if target.report_id is None and (plan["before_sha256"] is not None or plan["changes"] != {
+            "added": sorted(candidate.parts), "changed": [], "removed": []}):
+        raise ValidationError("Creation plan has an inconsistent baseline or file changes.")
     stored_hash = plan.get("plan_sha256")
     body = {k: v for k, v in plan.items() if k != "plan_sha256"}
     if stored_hash != json_digest(body) or confirmation != stored_hash:
@@ -158,6 +172,8 @@ def _perform(client: FabricClient, target: Target, candidate: Artifact,
         else:
             report_id = client.create_report(target.workspace_id, str(target.display_name), candidate.definition())
         journal["report_id"] = report_id
+        journal["write_completion_established"] = True
+        journal["completion_basis"] = "api-response"
         journal["status"] = "verifying"
         write_json(run / "journal.json", journal, replace=True)
         # Do not overwrite the write operation ID with a getDefinition operation ID.
@@ -201,6 +217,10 @@ def deploy(client: FabricClient, artifact: Artifact, contract: ModelContract, ta
         observed_hash = previous.fingerprint if previous else None
         if observed_hash != plan["before_sha256"] or actual.fingerprint != plan["model_schema_sha256"]:
             raise ConflictError("Remote report/model changed after planning. No write was sent.")
+        expected_changes = candidate.difference(previous) if previous else {
+            "added": sorted(candidate.parts), "changed": [], "removed": []}
+        if plan["changes"] != expected_changes:
+            raise ConflictError("Reviewed file changes do not match the remote baseline. No write was sent.")
         if plan["action"] == "noop":
             if not previous or previous.fingerprint != candidate.fingerprint:
                 raise ConflictError("No-op plan no longer matches the target.")
@@ -246,6 +266,8 @@ def _settle_pending_writes(client: FabricClient, state: Path, target: Target) ->
                                   "Retry-After": "0"})
         try:
             client.finish(response, result_required=False)
+            journal["write_completion_established"] = True
+            journal["completion_basis"] = "operation-state"
             journal["status"] = "verification_failed"
         except OperationFailed:
             journal["status"] = "failed"
@@ -292,51 +314,99 @@ def verify(client: FabricClient, artifact: Artifact, target: Target) -> dict[str
 
 
 def reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
-              report_id: str | None = None) -> dict[str, Any]:
+              report_id: str | None = None, operation_id: str | None = None,
+              confirm_completed: str | None = None) -> dict[str, Any]:
     journal = read_json(run / "journal.json")
     target = Target.from_dict(journal["target"])
     if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
         raise ValidationError("Reconciliation workspace mismatch.")
-    # Use the same workspace lock as deploy/restore before changing a journal.
     with target_lock(run.parent.parent / "locks", target.tenant_id + "/" + target.workspace_id):
-        return _reconcile(client, run, expected_workspace=expected_workspace, report_id=report_id)
+        return _reconcile(client, run, expected_workspace=expected_workspace,
+                          report_id=report_id, operation_id=operation_id,
+                          confirm_completed=confirm_completed)
 
 
 def _reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
-               report_id: str | None = None) -> dict[str, Any]:
-    journal = read_json(run / "journal.json")
+               report_id: str | None = None, operation_id: str | None = None,
+               confirm_completed: str | None = None) -> dict[str, Any]:
+    journal_path = run / "journal.json"
+    journal = read_json(journal_path)
     target = Target.from_dict(journal["target"])
     if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
         raise ValidationError("Reconciliation workspace mismatch.")
-    candidate = Artifact.from_definition(read_json(run / "candidate.json", 64 * 1024 * 1024))
-    if candidate.fingerprint != journal.get("desired_sha256"):
-        raise ValidationError("Journal candidate checksum mismatch.")
+    if journal.get("status") not in {"mutating", "unknown", "verifying", "verification_failed"}:
+        raise ConflictError("Only unresolved journals can be reconciled; use verify for a completed run.")
+    if (journal.get("version") != 1 or journal.get("action") not in {"create", "update", "restore"}
+            or uuid_value(journal.get("run_id"), "run_id") != run.name):
+        raise ValidationError("Invalid journal identity or operation.")
+    candidate = Artifact.from_definition(read_json(run / "candidate.json", 128 * 1024 * 1024))
+    if (candidate.fingerprint != journal.get("desired_sha256")
+            or candidate.model_id != target.semantic_model_id):
+        raise ValidationError("Journal candidate checksum or model binding mismatch.")
     identifier = journal.get("report_id")
+    if identifier is not None:
+        identifier = uuid_value(identifier, "report_id")
+    if target.report_id and identifier != target.report_id:
+        raise ValidationError("Journal report ID disagrees with its explicit target.")
     if report_id:
         report_id = uuid_value(report_id, "report_id")
         if identifier and identifier != report_id:
             raise ValidationError("Reconciliation cannot change a known report ID.")
         identifier = report_id
-    if journal.get("operation_id"):
-        response = Response(202, {"x-ms-operation-id": uuid_value(journal["operation_id"], "operation_id"), "Retry-After": "0"})
-        result = client.finish(response, result_required=journal["action"] == "create")
+    recorded_operation = journal.get("operation_id")
+    if recorded_operation:
+        recorded_operation = uuid_value(recorded_operation, "operation_id")
+    if operation_id:
+        operation_id = uuid_value(operation_id, "operation_id")
+        if recorded_operation and recorded_operation != operation_id:
+            raise ValidationError("Reconciliation cannot replace a recorded operation ID.")
+        recorded_operation = operation_id
+        journal["operation_id"] = recorded_operation
+        journal["operation_handle_supplied_by_operator"] = True
+        write_json(journal_path, journal, replace=True)
+    if recorded_operation:
+        response = Response(202, {"x-ms-operation-id": recorded_operation, "Retry-After": "0"})
+        try:
+            result = client.finish(response, result_required=journal["action"] == "create")
+        except OperationFailed:
+            journal["status"] = "failed"
+            journal["write_completion_established"] = True
+            journal["completion_basis"] = "operation-state-failed"
+            journal["error_type"] = "OperationFailed"
+            write_json(journal_path, journal, replace=True)
+            return {"status": "failed", "report_id": identifier, "operation_id": recorded_operation,
+                    "rendering_verified": False}
         if journal["action"] == "create":
             obtained = uuid_value(result.get("id"), "created report_id")
             if identifier and identifier != obtained:
                 raise ValidationError("Reconciled operation and supplied report IDs disagree.")
             identifier = obtained
+        journal["write_completion_established"] = True
+        journal["completion_basis"] = "operation-state"
+    elif journal["status"] in {"mutating", "unknown"}:
+        # A matching snapshot alone cannot prove an older accepted operation will not
+        # complete later. An operator must establish completion from service evidence.
+        if confirm_completed != journal["run_id"]:
+            raise OutcomeUnknown(
+                "No operation handle proves completion. Supply the matching --operation-id "
+                "or, only after service-side investigation, --confirm-completed with the exact run ID.")
+        journal["write_completion_established"] = True
+        journal["completion_basis"] = "operator-attested"
+    journal["report_id"] = identifier
+    journal["status"] = "verifying"
+    write_json(journal_path, journal, replace=True)
     if not identifier:
-        raise OutcomeUnknown("No operation/report ID is available. Inspect the workspace and explicitly supply the created report ID.")
+        raise OutcomeUnknown("No report ID is available. Inspect the workspace and explicitly supply the created report ID.")
     if target.display_name:
         item = client.get_report(target.workspace_id, identifier)
         if item.get("displayName") != target.display_name:
             raise ValidationError("Reconciliation report has an unexpected display name.")
     current_target = replace(target, report_id=identifier)
     result = verify(client, candidate, current_target)
-    journal["report_id"] = identifier
     journal["observed_sha256"] = result["observed_sha256"]
     journal["status"] = "verified" if result["matches"] else "verification_failed"
-    write_json(run / "journal.json", journal, replace=True)
+    write_json(journal_path, journal, replace=True)
     if not result["matches"]:
         raise VerificationError("Reconciled report does not match the journal candidate. Review the retained backup.")
-    return {"status": "verified", "report_id": identifier, "rendering_verified": False}
+    return {"status": "verified", "report_id": identifier, "rendering_verified": False,
+            "completion_basis": journal.get("completion_basis", "previously-completed")}
