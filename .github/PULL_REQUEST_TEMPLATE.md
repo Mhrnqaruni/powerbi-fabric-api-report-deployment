@@ -18,4 +18,3 @@ Never include credentials, private definitions, run journals, or real resource i
 ## Remaining limitations
 
 List any unverified live behavior and the rollback/recovery implications.
-

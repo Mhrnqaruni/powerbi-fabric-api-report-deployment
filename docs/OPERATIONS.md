@@ -6,7 +6,7 @@ Keep target configuration, plans, resolved definitions, schema caches, journals,
 
 `plan --online` inspects the target but does not mutate it. It uses definition-retrieval POST requests where the API requires them. An offline plan is educational output and can never authorize a deployment.
 
-A plan is valid for 30 minutes. Do not edit a plan to extend it; generate and review another plan. The checksum detects accidental modifications, not a malicious local actor who can recalculate it. Confirmation also checks exact source, contract, schema snapshot, target, and preflight report/model fingerprints.
+A plan is valid for 30 minutes. Do not edit a plan to extend it; generate and review another plan. The checksum detects accidental modifications, not a malicious local actor who can recalculate it. Confirmation also checks exact source, contract, schema snapshot, target, and preflight report/field-contract fingerprints. It is repeated after preflight and immediately before dispatch, after authentication. The field-contract hash covers column names/types and measure names, not DAX expressions or model data.
 
 ## Updating an existing report
 
@@ -37,13 +37,36 @@ An unresolved journal blocks new deployments to that workspace when they share t
 fabric-report reconcile --run .fabric-report/runs/RUN_DIRECTORY --expected-workspace YOUR_WORKSPACE_ID
 ```
 
-Reconciliation takes the same local workspace lock as deployment and restore, and issues no new report write. It resumes operation reads when an operation ID exists, then compares the remote report to the journal candidate. For a create response lost before an operation/report ID was captured, inspect the workspace manually and supply the **verified newly created report ID**:
+Reconciliation takes the same workspace lock and issues no new report write. Only
+unresolved journals can be reconciled; use `verify` for a completed run. A corrupt
+journal blocks operation until the owner investigates it privately. Do not delete
+or edit journals merely to bypass this guard.
+
+A recorded operation ID is polled to completion. An explicitly failed operation is
+persisted as `failed` and returns exit code 4. Failure does not prove there were no
+partial effects; investigate the target before generating another deployment plan.
+
+A handle recovered from matching service-side evidence can be supplied explicitly:
 
 ```bash
-fabric-report reconcile --run .fabric-report/runs/RUN_DIRECTORY --expected-workspace YOUR_WORKSPACE_ID --report-id VERIFIED_CREATED_REPORT_ID
+fabric-report reconcile --run .fabric-report/runs/RUN_DIRECTORY --expected-workspace YOUR_WORKSPACE_ID --operation-id VERIFIED_WRITE_OPERATION_ID
 ```
 
-Do not select a report merely because a similar name exists. Match the private journal's target, planned name, and definition. If the operation explicitly failed and there is no intended report to verify, stop and investigate; this release does not silently discard unresolved journals. Preserve the state and establish a fresh reviewed recovery route before further writes.
+The handle must belong to this run; it cannot replace an already recorded handle.
+For creation, the operation result identifies the report. Supply `--report-id` only
+when that report identity has been independently established, not by a name match.
+
+If the handle was lost and cannot be recovered, **first establish completion using
+service-side logs/evidence**. Only then may an operator attest completion with the
+exact run-directory UUID:
+
+```bash
+fabric-report reconcile --run .fabric-report/runs/RUN_UUID --expected-workspace YOUR_WORKSPACE_ID --report-id VERIFIED_CREATED_REPORT_ID --confirm-completed RUN_UUID
+```
+
+A matching snapshot without completion evidence is not sufficient. Attestation is
+stored as `completion_basis: operator-attested`, never disguised as API proof.
+An uninvestigated uncertain operation must remain blocked.
 
 ## Restore a previous report definition
 
@@ -80,3 +103,11 @@ Restoration takes a new backup of the current definition before changing it and 
 ## Cleanup and retention
 
 The public CLI has no delete command. After a smoke test, the owner should inspect the exact newly created report ID and delete **only that test-owned report** in the disposable workspace. Do not delete a pre-existing model or report based on a name match. Preserve private evidence until the candidate has been reviewed, then apply an intentional retention policy.
+
+## Timeout semantics
+
+Polling, read retries within an operation, and result retrieval share a remaining
+LRO deadline. A request cannot deliberately restart that budget or poll earlier
+than Retry-After. The HTTP transport checks body length, size and elapsed time.
+Blocking DNS/OS reads are not hard-preempted: this is not an operating-system
+watchdog. Late responses are not treated as timely success.

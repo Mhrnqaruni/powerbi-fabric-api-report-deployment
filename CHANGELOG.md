@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.0rc3 — 2026-09-11
+
+- Recover and complete the previously unpublished adversarial-audit repair set.
+- Require evidence of write completion during reconciliation; record explicit
+  operator attestations separately and preserve terminal states.
+- Share LRO deadlines across retries/results and reject incomplete HTTP bodies.
+- Validate plan intent, supported artifact roles, strict JSON, and direct targets.
+- Recheck plan expiry after preflight and after authentication before dispatch.
+- Add fail-closed journal validation; reject malformed pagination and direct
+  artifact/field-contract inputs.
+- Expand the suite to 273 offline tests and refresh README, operations and evidence.
+- Keep GitHub Actions excluded and live/Desktop verification explicitly pending.
+
+
 ## 0.1.0rc2 — 2026-09-10
 
 ### Changed

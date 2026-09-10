@@ -160,7 +160,10 @@ class Artifact:
         return cls(result)
 
     def json(self, path: str) -> dict[str, Any]:
-        return json_loads(self.parts[path])
+        value = json_loads(self.parts[path])
+        if not isinstance(value, dict):
+            raise ValidationError("Report JSON parts must contain objects.")
+        return value
 
     def bind(self, semantic_model_id: str) -> Artifact:
         identifier = uuid_value(semantic_model_id, "semantic_model_id")
@@ -175,6 +178,20 @@ class Artifact:
         return model_binding(self.json("definition.pbir"))
 
     def validate(self) -> None:
+        if not isinstance(self.parts, dict) or not 1 <= len(self.parts) <= MAX_PARTS:
+            raise ValidationError("Invalid artifact part collection.")
+        total = 0
+        seen: set[str] = set()
+        for path, payload in self.parts.items():
+            safe_part_path(path)
+            if path.casefold() in seen:
+                raise ValidationError("Case-colliding artifact paths are not supported.")
+            seen.add(path.casefold())
+            if not isinstance(payload, bytes) or len(payload) > MAX_FILE:
+                raise ValidationError("Artifact payload must be bounded bytes.")
+            total += len(payload)
+            if total > MAX_TOTAL:
+                raise ValidationError("Artifact exceeds the total size limit.")
         for path in self.parts:
             if not _allowed(safe_part_path(path)):
                 raise ValidationError("Unsupported report part; nothing is silently dropped.")

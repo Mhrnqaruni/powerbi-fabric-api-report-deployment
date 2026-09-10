@@ -22,4 +22,3 @@ Include package version/commit, operating system, Python, and Azure CLI version 
 
 Include only the error category and exit code. Do not upload tokens, private target files,
 raw API responses, backups, or deployment journals. Report suspected vulnerabilities privately.
-

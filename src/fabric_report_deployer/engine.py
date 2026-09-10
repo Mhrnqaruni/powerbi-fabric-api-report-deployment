@@ -13,6 +13,7 @@ from .config import Target
 from .contract import ModelContract
 from .errors import ConflictError, DeploymentError, OutcomeUnknown, ValidationError, VerificationError
 from .http import FabricClient, OperationFailed, Response
+from .state import load_journal
 from .util import json_digest, object_keys, private_dir, read_json, target_lock, uuid_value, write_json
 
 PLAN_LIFETIME = 1800
@@ -53,6 +54,7 @@ def inspect_target(client: FabricClient, target: Target, contract: ModelContract
 def make_plan(artifact: Artifact, contract: ModelContract, target: Target, *,
               client: FabricClient | None = None, schema_sha256: str | None = None,
               clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    artifact.validate()
     candidate = artifact.bind(target.semantic_model_id)
     contract.check_report(candidate)
     now = int(clock())
@@ -87,6 +89,7 @@ def make_plan(artifact: Artifact, contract: ModelContract, target: Target, *,
 def check_plan(plan: Any, artifact: Artifact, contract: ModelContract, target: Target,
                confirmation: str, expected_workspace: str, schema_sha256: str,
                *, clock: Callable[[], float] = time.time) -> None:
+    artifact.validate()
     if not isinstance(plan, dict):
         raise ValidationError("Invalid plan file.")
     object_keys(plan, {"version", "mode", "created_at", "expires_at", "target", "action",
@@ -125,7 +128,7 @@ def check_plan(plan: Any, artifact: Artifact, contract: ModelContract, target: T
 
 def _unresolved(state: Path, workspace: str) -> None:
     for path in (state / "runs").glob("*/journal.json"):
-        journal = read_json(path)
+        journal = load_journal(path)
         if journal.get("target", {}).get("workspace_id") == workspace and journal.get("status") in {
             "mutating", "verifying", "unknown", "verification_failed"}:
             raise ConflictError("An unresolved write exists in this workspace's local state. Reconcile or restore it first.")
@@ -155,14 +158,23 @@ def _new_run(state: Path, target: Target, candidate: Artifact, *, action: str,
 
 
 def _perform(client: FabricClient, target: Target, candidate: Artifact,
-             run: Path, journal: dict[str, Any]) -> dict[str, Any]:
+             run: Path, journal: dict[str, Any], *,
+             authorize_write: Callable[[], None] | None = None) -> dict[str, Any]:
     previous_callback = client.on_operation
+    previous_guard = client.before_write
+
+    def guard_write() -> None:
+        if previous_guard is not None:
+            previous_guard()
+        if authorize_write is not None:
+            authorize_write()
 
     def record_operation(identifier: str) -> None:
         journal["operation_id"] = identifier
         write_json(run / "journal.json", journal, replace=True)
 
     client.on_operation = record_operation
+    client.before_write = guard_write
     try:
         journal["status"] = "mutating"
         write_json(run / "journal.json", journal, replace=True)
@@ -199,6 +211,7 @@ def _perform(client: FabricClient, target: Target, candidate: Artifact,
         raise
     finally:
         client.on_operation = previous_callback
+        client.before_write = previous_guard
 
 
 def deploy(client: FabricClient, artifact: Artifact, contract: ModelContract, target: Target,
@@ -217,6 +230,9 @@ def deploy(client: FabricClient, artifact: Artifact, contract: ModelContract, ta
         observed_hash = previous.fingerprint if previous else None
         if observed_hash != plan["before_sha256"] or actual.fingerprint != plan["model_schema_sha256"]:
             raise ConflictError("Remote report/model changed after planning. No write was sent.")
+        # Slow authentication, schema reads, or backups must not extend approval.
+        check_plan(plan, artifact, contract, target, confirmation, expected_workspace,
+                   schema_sha256, clock=clock)
         expected_changes = candidate.difference(previous) if previous else {
             "added": sorted(candidate.parts), "changed": [], "removed": []}
         if plan["changes"] != expected_changes:
@@ -229,13 +245,18 @@ def deploy(client: FabricClient, artifact: Artifact, contract: ModelContract, ta
         run, journal = _new_run(state, target, candidate, action=plan["action"], before=previous, contract=actual)
         journal["plan_sha256"] = plan["plan_sha256"]
         write_json(run / "journal.json", journal, replace=True)
-        return _perform(client, target, candidate, run, journal)
+        return _perform(
+            client, target, candidate, run, journal,
+            authorize_write=lambda: check_plan(plan, artifact, contract, target, confirmation,
+                                               expected_workspace, schema_sha256, clock=clock))
 
 
 def load_backup(path: Path) -> tuple[dict[str, Any], Artifact, Target, ModelContract]:
     value = read_json(path, 128 * 1024 * 1024)
     if not isinstance(value, dict) or value.get("version") != 1 or value.get("scope") != "report-definition-only":
         raise ValidationError("Invalid backup format or recovery scope.")
+    object_keys(value, {"version", "scope", "target", "definition", "artifact_sha256",
+                        "contract", "backup_sha256"})
     checksum = value.get("backup_sha256")
     if checksum != json_digest({k: v for k, v in value.items() if k != "backup_sha256"}):
         raise ValidationError("Backup checksum mismatch.")
@@ -251,7 +272,7 @@ def load_backup(path: Path) -> tuple[dict[str, Any], Artifact, Target, ModelCont
 def _settle_pending_writes(client: FabricClient, state: Path, target: Target) -> None:
     """Never restore while a previously accepted write might still complete later."""
     for path in sorted((state / "runs").glob("*/journal.json")):
-        journal = read_json(path)
+        journal = load_journal(path)
         recorded = journal.get("target", {})
         if (recorded.get("tenant_id") != target.tenant_id
                 or recorded.get("workspace_id") != target.workspace_id
@@ -316,7 +337,7 @@ def verify(client: FabricClient, artifact: Artifact, target: Target) -> dict[str
 def reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
               report_id: str | None = None, operation_id: str | None = None,
               confirm_completed: str | None = None) -> dict[str, Any]:
-    journal = read_json(run / "journal.json")
+    journal = load_journal(run / "journal.json")
     target = Target.from_dict(journal["target"])
     if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
         raise ValidationError("Reconciliation workspace mismatch.")
@@ -330,7 +351,7 @@ def _reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
                report_id: str | None = None, operation_id: str | None = None,
                confirm_completed: str | None = None) -> dict[str, Any]:
     journal_path = run / "journal.json"
-    journal = read_json(journal_path)
+    journal = load_journal(journal_path)
     target = Target.from_dict(journal["target"])
     if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
         raise ValidationError("Reconciliation workspace mismatch.")

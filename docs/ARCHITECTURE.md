@@ -10,6 +10,7 @@
 | `auth` | Obtain a short-lived Fabric token via Azure CLI's supported command for the selected tenant | Scrape another tool's private cache or print token/error output |
 | `http` | HTTPS, endpoint origin checks, read retries, pagination, operation tracking | Retry writes blindly or redirect bearer tokens |
 | `engine` | Plan, guard, journal, back up, mutate, verify, reconcile, restore | Create models, refresh data, choose first same-name report, imply transactional rollback |
+| `state` | Validate private journal identity, status, action, and checksums | Treat corrupt state as no outstanding write |
 | `cli` | Parse explicit arguments, run the selected command, return safe JSON/errors | Authenticate when invoked with no command or during offline commands |
 
 ## Build and comparison
@@ -22,9 +23,9 @@ Source and resolved output are separate. `bind()` produces a new artifact; it ne
 
 ## Planning and deployment
 
-An online plan checks the exact workspace and model, requests TMSL metadata, validates the contract, and inspects an exact report or creation-name collision. It records the current report fingerprint and model metadata fingerprint. It expires after 30 minutes.
+An online plan checks the exact workspace and model, requests TMSL metadata, validates the contract, and inspects an exact report or creation-name collision. It records the current report fingerprint and model field-contract fingerprint (column names/types and measure names, not expressions, relationships, or security). It expires after 30 minutes.
 
-Apply validates the plan checksum and explicit confirmation, exact expected workspace, source/contract/schema fingerprints, action, and target. It reacquires remote state under a local workspace lock before writing. Changes between plan and apply cause a stop. Identical updates are a no-op.
+Apply validates the plan checksum and explicit confirmation, exact expected workspace, source/contract/schema fingerprints, action, and target. It reacquires remote state under a local workspace lock before writing. Changes between plan and apply cause a stop. Approval is rechecked after preflight and after token acquisition before dispatch. Identical updates are a no-op.
 
 The lock protects processes sharing one private state directory. Preflight checks cannot prevent a competing actor changing the service after the last read. There is no claim of distributed locking, ETags, or atomic compare-and-swap.
 

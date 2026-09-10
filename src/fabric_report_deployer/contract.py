@@ -30,7 +30,7 @@ def nodes(value: Any) -> Iterator[dict[str, Any]]:
 class ModelContract:
     def __init__(self, document: Any) -> None:
         object_keys(document, {"version", "tables"})
-        if document["version"] != 1 or not isinstance(document["tables"], dict) or not document["tables"]:
+        if type(document["version"]) is not int or document["version"] != 1 or not isinstance(document["tables"], dict) or not document["tables"]:
             raise ValidationError("Model contract requires version 1 and nonempty tables.")
         self.document = document
         for table, metadata in document["tables"].items():
@@ -39,7 +39,7 @@ class ModelContract:
             object_keys(metadata, {"columns", "measures"})
             if not isinstance(metadata["columns"], dict) or not isinstance(metadata["measures"], list):
                 raise ValidationError("Invalid contract column or measure collection.")
-            if any(not isinstance(k, str) or not k or v not in TYPES for k, v in metadata["columns"].items()):
+            if any(not isinstance(k, str) or not k or not isinstance(v, str) or v not in TYPES for k, v in metadata["columns"].items()):
                 raise ValidationError("Unsupported contract column type or name.")
             measures = metadata["measures"]
             if any(not isinstance(m, str) or not m for m in measures) or len(set(measures)) != len(measures):

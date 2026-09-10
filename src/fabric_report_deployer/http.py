@@ -103,6 +103,14 @@ class UrllibTransport:
 
 
 def fabric_url(url: str) -> str:
+    if (not isinstance(url, str) or not url or url != url.strip()
+            or any(ord(c) < 32 or ord(c) == 127 for c in url)):
+        raise ValidationError("Rejected an untrusted Fabric API URL.")
+    try:
+        if any(part in {".", ".."} for part in urllib.parse.urlsplit(url).path.split("/")):
+            raise ValidationError("Rejected path traversal in Fabric API URL.")
+    except ValueError:
+        raise ValidationError("Invalid Fabric API URL.") from None
     absolute = urllib.parse.urljoin(BASE + "/", url)
     parsed = urllib.parse.urlsplit(absolute)
     if (parsed.scheme != "https" or parsed.netloc != "api.fabric.microsoft.com"
@@ -160,6 +168,8 @@ class FabricClient:
         self.clock = clock
         self.on_operation = on_operation
         self.last_operation: str | None = None
+        # Optional engine guard, evaluated after authentication and before dispatch.
+        self.before_write: Callable[[], None] | None = None
 
     def _wait(self, seconds: float, deadline: float | None = None) -> None:
         if seconds > self.max_wait or (deadline is not None and self.clock() + seconds >= deadline):
@@ -200,6 +210,8 @@ class FabricClient:
                        "Content-Type": "application/json",
                        "User-Agent": "fabric-report-deployer/" + __version__,
                        "x-ms-client-request-id": str(uuid4())}
+            if mutating and self.before_write is not None:
+                self.before_write()
             try:
                 response = self.transport.request(method, url, headers,
                                                   None if body is None else canonical(body),
@@ -215,6 +227,8 @@ class FabricClient:
                 raise OutcomeUnknown("Write response arrived after its deadline. Reconcile before retrying.")
             self._remaining(deadline)
             if response.status in {200, 201, 202, 204}:
+                if method == "GET" and response.status != 200:
+                    raise ApiError("Unexpected read response status; no success is assumed.")
                 return response
             if response.status == 401:
                 raise AuthenticationError("Fabric rejected authentication. Check tenant, login and delegated scopes.")
@@ -316,6 +330,10 @@ class FabricClient:
             if not isinstance(values, list) or any(not isinstance(v, dict) for v in values):
                 raise ApiError("Malformed report listing.")
             result.extend(values)
+            for field in ("continuationToken", "continuationUri"):
+                value = page.get(field)
+                if value is not None and not isinstance(value, str):
+                    raise ApiError("Malformed pagination metadata; listing is not complete.")
             token = page.get("continuationToken")
             if not token and page.get("continuationUri"):
                 parsed = urllib.parse.urlsplit(fabric_url(page["continuationUri"]))

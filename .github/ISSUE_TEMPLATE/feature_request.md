@@ -17,4 +17,3 @@ Describe the narrow change and alternatives considered.
 ## Safety and verification
 
 Explain new permissions, cloud effects, and tests the proposal would need.
-
