@@ -1,0 +1,8 @@
+{
+  "tenant_id": "YOUR_TENANT_ID",
+  "workspace_id": "YOUR_DISPOSABLE_WORKSPACE_ID",
+  "semantic_model_id": "YOUR_SEMANTIC_MODEL_ID",
+  "environment": "test",
+  "report_id": null,
+  "display_name": "Synthetic prices - deployment demo"
+}

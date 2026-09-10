@@ -1,0 +1,12 @@
+{
+  "background": "#FFFFFF",
+  "dataColors": [
+    "#2563EB",
+    "#F59E0B",
+    "#059669",
+    "#7C3AED"
+  ],
+  "foreground": "#172B4D",
+  "name": "Synthetic deployment demo",
+  "tableAccent": "#2563EB"
+}

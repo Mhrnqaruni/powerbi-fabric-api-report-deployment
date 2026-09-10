@@ -1,0 +1,52 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/report/3.1.0/schema.json",
+  "resourcePackages": [
+    {
+      "items": [
+        {
+          "name": "CY25SU12",
+          "path": "BaseThemes/CY25SU12.json",
+          "type": "BaseTheme"
+        }
+      ],
+      "name": "SharedResources",
+      "type": "SharedResources"
+    },
+    {
+      "items": [
+        {
+          "name": "DemoTheme",
+          "path": "DemoTheme.json",
+          "type": "CustomTheme"
+        }
+      ],
+      "name": "RegisteredResources",
+      "type": "RegisteredResources"
+    }
+  ],
+  "settings": {
+    "defaultFilterActionIsDataFilter": true,
+    "isPersistentUserStateDisabled": true,
+    "useEnhancedTooltips": true
+  },
+  "themeCollection": {
+    "baseTheme": {
+      "name": "CY25SU12",
+      "reportVersionAtImport": {
+        "page": "2.0.0",
+        "report": "3.1.0",
+        "visual": "2.0.0"
+      },
+      "type": "SharedResources"
+    },
+    "customTheme": {
+      "name": "DemoTheme",
+      "reportVersionAtImport": {
+        "page": "2.0.0",
+        "report": "3.1.0",
+        "visual": "2.0.0"
+      },
+      "type": "RegisteredResources"
+    }
+  }
+}

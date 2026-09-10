@@ -1,0 +1,306 @@
+"""Plan/apply/verify/restore orchestration with explicit, journaled mutation boundaries."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable
+from uuid import uuid4
+
+from .artifacts import Artifact
+from .config import Target
+from .contract import ModelContract
+from .errors import ConflictError, DeploymentError, OutcomeUnknown, ValidationError, VerificationError
+from .http import FabricClient, Response
+from .util import json_digest, private_dir, read_json, target_lock, uuid_value, write_json
+
+PLAN_LIFETIME = 1800
+
+
+def _identity(item: Any, identifier: str, kind: str | None, workspace: str) -> None:
+    if (not isinstance(item, dict) or item.get("id") != identifier
+            or (kind and item.get("type") != kind)
+            or ("workspaceId" in item and item["workspaceId"] != workspace)):
+        raise ValidationError("Remote resource identity/type does not match the explicit target.")
+
+
+def inspect_target(client: FabricClient, target: Target, contract: ModelContract,
+                   artifact: Artifact) -> tuple[Artifact | None, ModelContract]:
+    _identity(client.get_workspace(target.workspace_id), target.workspace_id, None, target.workspace_id)
+    _identity(client.get_model(target.workspace_id, target.semantic_model_id),
+              target.semantic_model_id, "SemanticModel", target.workspace_id)
+    actual = ModelContract.from_model_definition(client.model_definition(target.workspace_id, target.semantic_model_id))
+    contract.check_model(actual)
+    actual.check_report(artifact)
+    previous = None
+    if target.report_id:
+        report = client.get_report(target.workspace_id, target.report_id)
+        _identity(report, target.report_id, "Report", target.workspace_id)
+        if target.display_name and report.get("displayName") != target.display_name:
+            raise ValidationError("Explicit report ID has an unexpected display name.")
+        previous = Artifact.from_definition(client.report_definition(target.workspace_id, target.report_id))
+        if previous.model_id != target.semantic_model_id:
+            raise ValidationError("Implicit rebinding is refused. This release only updates reports already bound to the selected model.")
+    else:
+        # Name is only a creation collision guard, never an update target selector.
+        if any(str(r.get("displayName", "")).casefold() == str(target.display_name).casefold()
+               for r in client.list_reports(target.workspace_id)):
+            raise ConflictError("A report with this name exists. Configure its exact report_id or choose a new name.")
+    return previous, actual
+
+
+def make_plan(artifact: Artifact, contract: ModelContract, target: Target, *,
+              client: FabricClient | None = None, schema_sha256: str | None = None,
+              clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    candidate = artifact.bind(target.semantic_model_id)
+    contract.check_report(candidate)
+    now = int(clock())
+    previous = None
+    actual = None
+    if client:
+        if not schema_sha256:
+            raise ValidationError("Online plans require successful upstream schema validation.")
+        previous, actual = inspect_target(client, target, contract, candidate)
+    action = "update" if target.report_id else "create"
+    if previous and previous.fingerprint == candidate.fingerprint:
+        action = "noop"
+    plan: dict[str, Any] = {
+        "version": 1, "mode": "online" if client else "offline", "created_at": now,
+        "expires_at": now + PLAN_LIFETIME, "target": target.public_dict(), "action": action,
+        "artifact": candidate.manifest(), "contract_sha256": contract.fingerprint,
+        "schema_sha256": schema_sha256,
+        "before_sha256": previous.fingerprint if previous else None,
+        "model_schema_sha256": actual.fingerprint if actual else None,
+        "changes": candidate.difference(previous) if previous else {
+            "added": sorted(candidate.parts), "changed": [], "removed": []},
+        "effects": [] if action == "noop" else [
+            "Create report" if action == "create" else "Replace report definition; preserve item metadata"],
+        "limitations": ["No data refresh, deletion, label changes, or production targets",
+                        "Verification checks definition/model metadata, not visual rendering",
+                        "Preflight drift checks are not a server-side atomic compare-and-swap"],
+    }
+    plan["plan_sha256"] = json_digest(plan)
+    return plan
+
+
+def check_plan(plan: Any, artifact: Artifact, contract: ModelContract, target: Target,
+               confirmation: str, expected_workspace: str, schema_sha256: str,
+               *, clock: Callable[[], float] = time.time) -> None:
+    if not isinstance(plan, dict):
+        raise ValidationError("Invalid plan file.")
+    stored_hash = plan.get("plan_sha256")
+    body = {k: v for k, v in plan.items() if k != "plan_sha256"}
+    if stored_hash != json_digest(body) or confirmation != stored_hash:
+        raise ValidationError("Plan checksum/confirmation mismatch. Review and confirm the exact plan.")
+    if plan.get("version") != 1 or plan.get("mode") != "online":
+        raise ValidationError("Only an online version-1 plan can authorize deployment.")
+    now = clock()
+    if (type(plan.get("created_at")) is not int or type(plan.get("expires_at")) is not int
+            or plan["created_at"] > now + 60 or now >= plan["expires_at"]
+            or not 0 < plan["expires_at"] - plan["created_at"] <= PLAN_LIFETIME):
+        raise ValidationError("Plan expired or has invalid timestamps. Generate and review a fresh plan.")
+    if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
+        raise ValidationError("Expected workspace does not match target configuration.")
+    if (plan.get("target") != target.public_dict()
+            or plan.get("artifact") != artifact.bind(target.semantic_model_id).manifest()
+            or plan.get("contract_sha256") != contract.fingerprint
+            or plan.get("schema_sha256") != schema_sha256):
+        raise ConflictError("Target, artifact, model contract or schema snapshot changed after planning.")
+
+
+def _unresolved(state: Path, workspace: str) -> None:
+    for path in (state / "runs").glob("*/journal.json"):
+        journal = read_json(path)
+        if journal.get("target", {}).get("workspace_id") == workspace and journal.get("status") in {
+            "mutating", "verifying", "unknown", "verification_failed"}:
+            raise ConflictError("An unresolved write exists in this workspace's local state. Reconcile or restore it first.")
+
+
+def _new_run(state: Path, target: Target, candidate: Artifact, *, action: str,
+             before: Artifact | None, contract: ModelContract) -> tuple[Path, dict[str, Any]]:
+    run = state / "runs" / str(uuid4())
+    private_dir(run)
+    journal: dict[str, Any] = {
+        "version": 1, "run_id": run.name, "target": target.public_dict(), "action": action,
+        "report_id": target.report_id, "status": "prepared", "operation_id": None,
+        "desired_sha256": candidate.fingerprint,
+        "before_sha256": before.fingerprint if before else None,
+    }
+    write_json(run / "candidate.json", candidate.definition())
+    write_json(run / "journal.json", journal)
+    if before:
+        backup: dict[str, Any] = {
+            "version": 1, "scope": "report-definition-only", "target": target.public_dict(),
+            "definition": before.definition(), "artifact_sha256": before.fingerprint,
+            "contract": contract.document,
+        }
+        backup["backup_sha256"] = json_digest(backup)
+        write_json(run / "backup.json", backup)
+    return run, journal
+
+
+def _perform(client: FabricClient, target: Target, candidate: Artifact,
+             run: Path, journal: dict[str, Any]) -> dict[str, Any]:
+    previous_callback = client.on_operation
+
+    def record_operation(identifier: str) -> None:
+        journal["operation_id"] = identifier
+        write_json(run / "journal.json", journal, replace=True)
+
+    client.on_operation = record_operation
+    try:
+        journal["status"] = "mutating"
+        write_json(run / "journal.json", journal, replace=True)
+        if target.report_id:
+            client.update_report(target.workspace_id, target.report_id, candidate.definition())
+            report_id = target.report_id
+        else:
+            report_id = client.create_report(target.workspace_id, str(target.display_name), candidate.definition())
+        journal["report_id"] = report_id
+        journal["status"] = "verifying"
+        write_json(run / "journal.json", journal, replace=True)
+        # Do not overwrite the write operation ID with a getDefinition operation ID.
+        client.on_operation = None
+        _identity(client.get_report(target.workspace_id, report_id), report_id, "Report", target.workspace_id)
+        observed = Artifact.from_definition(client.report_definition(target.workspace_id, report_id))
+        journal["observed_sha256"] = observed.fingerprint
+        if observed.model_id != target.semantic_model_id or observed.fingerprint != candidate.fingerprint:
+            raise VerificationError("Server definition differs from the planned artifact. Backup is retained; do not blindly redeploy.")
+        journal["status"] = "verified"
+        write_json(run / "journal.json", journal, replace=True)
+        return {"status": "verified", "report_id": report_id, "artifact_sha256": observed.fingerprint,
+                "run_directory": str(run), "rendering_verified": False}
+    except BaseException as error:
+        if isinstance(error, OutcomeUnknown) or not isinstance(error, DeploymentError):
+            journal["status"] = "unknown"
+        elif isinstance(error, VerificationError) or journal["status"] == "verifying":
+            journal["status"] = "verification_failed"
+        else:
+            journal["status"] = "failed"
+        journal["error_type"] = type(error).__name__
+        write_json(run / "journal.json", journal, replace=True)
+        raise
+    finally:
+        client.on_operation = previous_callback
+
+
+def deploy(client: FabricClient, artifact: Artifact, contract: ModelContract, target: Target,
+           plan: dict[str, Any], *, confirmation: str, expected_workspace: str,
+           schema_sha256: str, state: Path, allow_create: bool = False,
+           clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    check_plan(plan, artifact, contract, target, confirmation, expected_workspace, schema_sha256, clock=clock)
+    if not target.report_id and not allow_create:
+        raise ValidationError("Creating a report requires --allow-create.")
+    if not client.write_enabled:
+        raise ValidationError("Deploy requires a mutation-enabled client.")
+    candidate = artifact.bind(target.semantic_model_id)
+    with target_lock(state / "locks", target.tenant_id + "/" + target.workspace_id):
+        _unresolved(state, target.workspace_id)
+        previous, actual = inspect_target(client, target, contract, candidate)
+        observed_hash = previous.fingerprint if previous else None
+        if observed_hash != plan["before_sha256"] or actual.fingerprint != plan["model_schema_sha256"]:
+            raise ConflictError("Remote report/model changed after planning. No write was sent.")
+        if plan["action"] == "noop":
+            if not previous or previous.fingerprint != candidate.fingerprint:
+                raise ConflictError("No-op plan no longer matches the target.")
+            return {"status": "noop", "report_id": target.report_id, "artifact_sha256": candidate.fingerprint,
+                    "rendering_verified": False}
+        run, journal = _new_run(state, target, candidate, action=plan["action"], before=previous, contract=actual)
+        journal["plan_sha256"] = plan["plan_sha256"]
+        write_json(run / "journal.json", journal, replace=True)
+        return _perform(client, target, candidate, run, journal)
+
+
+def load_backup(path: Path) -> tuple[dict[str, Any], Artifact, Target, ModelContract]:
+    value = read_json(path, 128 * 1024 * 1024)
+    if not isinstance(value, dict) or value.get("version") != 1 or value.get("scope") != "report-definition-only":
+        raise ValidationError("Invalid backup format or recovery scope.")
+    checksum = value.get("backup_sha256")
+    if checksum != json_digest({k: v for k, v in value.items() if k != "backup_sha256"}):
+        raise ValidationError("Backup checksum mismatch.")
+    target = Target.from_dict(value["target"])
+    if not target.report_id:
+        raise ValidationError("Backup must identify an existing report.")
+    artifact = Artifact.from_definition(value["definition"])
+    if artifact.model_id != target.semantic_model_id or artifact.fingerprint != value["artifact_sha256"]:
+        raise ValidationError("Backup binding/hash mismatch.")
+    return value, artifact, target, ModelContract(value["contract"])
+
+
+def restore(client: FabricClient, backup_path: Path, target: Target, *, confirmation: str,
+            expected_workspace: str, expected_current_hash: str, state: Path,
+            validate_schema: Callable[[Artifact], str]) -> dict[str, Any]:
+    if not client.write_enabled:
+        raise ValidationError("Restore requires a mutation-enabled client.")
+    backup, candidate, original, contract = load_backup(backup_path)
+    if (confirmation != backup["backup_sha256"] or target != original
+            or target.workspace_id != uuid_value(expected_workspace, "expected workspace")):
+        raise ValidationError("Restore confirmation or exact target does not match the backup.")
+    validate_schema(candidate)
+    with target_lock(state / "locks", target.tenant_id + "/" + target.workspace_id):
+        previous, actual = inspect_target(client, target, contract, candidate)
+        if not previous or previous.fingerprint != expected_current_hash:
+            raise ConflictError("Restore target drifted. Review its current definition hash before proceeding.")
+        run, journal = _new_run(state, target, candidate, action="restore", before=previous, contract=actual)
+        result = _perform(client, target, candidate, run, journal)
+        original_journal_path = backup_path.parent / "journal.json"
+        if original_journal_path.exists():
+            original_journal = read_json(original_journal_path)
+            if original_journal.get("target") == target.public_dict():
+                original_journal["status"] = "restored"
+                original_journal["restored_by"] = run.name
+                write_json(original_journal_path, original_journal, replace=True)
+        return result
+
+
+def verify(client: FabricClient, artifact: Artifact, target: Target) -> dict[str, Any]:
+    if not target.report_id:
+        raise ValidationError("Verification requires an explicit report_id.")
+    _identity(client.get_report(target.workspace_id, target.report_id), target.report_id, "Report", target.workspace_id)
+    observed = Artifact.from_definition(client.report_definition(target.workspace_id, target.report_id))
+    expected = artifact.bind(target.semantic_model_id)
+    return {"matches": observed.fingerprint == expected.fingerprint,
+            "expected_sha256": expected.fingerprint, "observed_sha256": observed.fingerprint,
+            "model_binding_matches": observed.model_id == target.semantic_model_id,
+            "rendering_verified": False, "changes": expected.difference(observed)}
+
+
+def reconcile(client: FabricClient, run: Path, *, expected_workspace: str,
+              report_id: str | None = None) -> dict[str, Any]:
+    journal = read_json(run / "journal.json")
+    target = Target.from_dict(journal["target"])
+    if target.workspace_id != uuid_value(expected_workspace, "expected workspace"):
+        raise ValidationError("Reconciliation workspace mismatch.")
+    candidate = Artifact.from_definition(read_json(run / "candidate.json", 64 * 1024 * 1024))
+    if candidate.fingerprint != journal.get("desired_sha256"):
+        raise ValidationError("Journal candidate checksum mismatch.")
+    identifier = journal.get("report_id")
+    if report_id:
+        report_id = uuid_value(report_id, "report_id")
+        if identifier and identifier != report_id:
+            raise ValidationError("Reconciliation cannot change a known report ID.")
+        identifier = report_id
+    if journal.get("operation_id"):
+        response = Response(202, {"x-ms-operation-id": uuid_value(journal["operation_id"], "operation_id"), "Retry-After": "0"})
+        result = client.finish(response, result_required=journal["action"] == "create")
+        if journal["action"] == "create":
+            obtained = uuid_value(result.get("id"), "created report_id")
+            if identifier and identifier != obtained:
+                raise ValidationError("Reconciled operation and supplied report IDs disagree.")
+            identifier = obtained
+    if not identifier:
+        raise OutcomeUnknown("No operation/report ID is available. Inspect the workspace and explicitly supply the created report ID.")
+    if target.display_name:
+        item = client.get_report(target.workspace_id, identifier)
+        if item.get("displayName") != target.display_name:
+            raise ValidationError("Reconciliation report has an unexpected display name.")
+    current_target = replace(target, report_id=identifier)
+    result = verify(client, candidate, current_target)
+    journal["report_id"] = identifier
+    journal["observed_sha256"] = result["observed_sha256"]
+    journal["status"] = "verified" if result["matches"] else "verification_failed"
+    write_json(run / "journal.json", journal, replace=True)
+    if not result["matches"]:
+        raise VerificationError("Reconciled report does not match the journal candidate. Review the retained backup.")
+    return {"status": "verified", "report_id": identifier, "rendering_verified": False}

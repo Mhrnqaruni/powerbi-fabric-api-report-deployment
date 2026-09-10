@@ -1,0 +1,27 @@
+{
+  "tables": {
+    "Prices": {
+      "columns": {
+        "Close": "double",
+        "Date": "dateTime",
+        "High": "double",
+        "Low": "double",
+        "Open": "double",
+        "Range": "double",
+        "Return": "double",
+        "Volume": "int64"
+      },
+      "measures": [
+        "Daily Close",
+        "Daily Volume",
+        "Daily Return",
+        "Daily Range",
+        "Highest Close in Sample",
+        "Lowest Close in Sample",
+        "Best Daily Return",
+        "Worst Daily Return"
+      ]
+    }
+  },
+  "version": 1
+}
